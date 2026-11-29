@@ -24,6 +24,11 @@
         </div>
 
         <div class="topbar-meta">
+          <div class="omamori-pill" id="omamori-pill" role="button" tabindex="0" title="点击进入趣味闯关记忆馆赚 XP 升级御守">
+            <span id="omamori-icon">🌱</span>
+            <span id="omamori-title">N3 起步御守</span>
+            <strong id="omamori-xp">0 XP</strong>
+          </div>
           <div class="countdown-pill" id="countdown-pill" title="2026年12月6日 JLPT N2">
             <span class="pill-dot"></span>
             <span id="countdown-text">距考试 -- 天</span>
@@ -38,13 +43,14 @@
       <!-- 主导航栏 -->
       <nav class="main-nav" aria-label="主导航">
         <div class="main-nav-inner" id="main-nav">
-          <button class="nav-btn active" data-tab="dashboard">🎯 总控台 &amp; 7天打卡</button>
-          <button class="nav-btn" data-tab="study">📖 词库 &amp; 语法抽背</button>
+          <button class="nav-btn active" data-tab="dashboard">🎯 总控台 &amp; 打卡</button>
+          <button class="nav-btn" data-tab="study">📖 红蓝双书抽背</button>
+          <button class="nav-btn" data-tab="games">🎮 趣味记忆馆</button>
           <button class="nav-btn" data-tab="confusables">⚖️ 易混辨析卡</button>
           <button class="nav-btn" data-tab="quiz">⚔️ 专项刷题 &amp; ★排序</button>
           <button class="nav-btn" data-tab="exams">📜 N2 全真套卷</button>
           <button class="nav-btn" data-tab="playbook">🧭 锦囊 &amp; 蒙题技巧</button>
-          <button class="nav-btn" data-tab="custom">📝 错题本 &amp; 导入 <span class="nav-badge" id="wrong-badge">0</span></button>
+          <button class="nav-btn" data-tab="custom">📝 错题 &amp; 导入 <span class="nav-badge" id="wrong-badge">0</span></button>
         </div>
       </nav>
     </header>
@@ -72,9 +78,11 @@
   <!-- 数据与核心逻辑（无模块化 CORS 限制，支持本地双击 index.html 与 GitHub Pages 离线/在线运行） -->
   <script src="js/data-vocab.js"></script>
   <script src="js/data-redbook.js"></script>
+  <script src="js/data-bluebook.js"></script>
   <script src="js/data-confusables.js"></script>
   <script src="js/data-quizzes.js"></script>
   <script src="js/data-exams.js"></script>
+  <script src="js/data-games.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

@@ -1070,9 +1070,10 @@ button, input, select, textarea {
   transition: all 0.14s ease;
 }
 
-.mini-opt-btn:hover { border-color: var(--ink-primary); background: var(--bg-indigo-tint); }
-.mini-opt-btn.correct { background: var(--accent-green); border-color: var(--accent-green); color: #fff; }
-.mini-opt-btn.wrong { background: var(--accent-red); border-color: var(--accent-red); color: #fff; }
+.mini-opt-btn:hover:not(:disabled) { border-color: var(--ink-primary); background: var(--bg-indigo-tint); }
+.mini-opt-btn:disabled { cursor: not-allowed; opacity: 0.65; }
+.mini-opt-btn.correct { background: var(--accent-green); border-color: var(--accent-green); color: #fff; opacity: 1; }
+.mini-opt-btn.wrong { background: var(--accent-red); border-color: var(--accent-red); color: #fff; opacity: 1; }
 
 .mini-explain {
   margin-top: 10px;

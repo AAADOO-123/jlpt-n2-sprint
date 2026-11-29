@@ -18,6 +18,10 @@
       quizHistory: {},        // qId -> { correct: 0, wrong: 0, lastAt: ts }
       customItems: [],        // { id, type: 'vocab'|'grammar', word, kana, meaning, collocation, tip, createdAt }
       examRecords: [],        // 历次全真模考成绩单
+      xp: 0,                  // 合格御守养成经验值
+      matchBestScore: 0,      // 60秒闪电消消乐最高分
+      sniperBestStreak: 0,    // 助词神枪手最高连击
+      mnemonicDone: {},       // 已记住的脑洞谐音卡
       ttsRate: 0.95,
       selectedDay: 14         // 默认定位 11/29 第14天（距考7天）
     };
@@ -84,7 +88,37 @@
     examShowOnlyWrong: false,
     examScriptShown: {},        // qId -> true
     examSeconds: 0,
-    examTimerId: null
+    examTimerId: null,
+    // 趣味闯关记忆馆状态
+    gameSubTab: "match",        // 'match' | 'sniper' | 'mnemonics'
+    matchPool: "redbook",       // 'redbook' | 'personal' | 'bluebook' | 'red'
+    matchRunning: false,
+    matchFinished: false,
+    matchTimeLeft: 60,
+    matchTimerId: null,
+    matchScore: 0,
+    matchCombo: 0,
+    matchMaxCombo: 0,
+    matchCleared: 0,
+    matchPairs: [],             // 当前5对 { id, jp, kana, cn }
+    matchRightOrder: [],        // 右侧打乱后的索引数组
+    matchMatchedIds: {},        // 当前轮已消除 id -> true
+    matchSelLeft: null,
+    matchSelRight: null,
+    matchShowKana: false,
+    // 助词神枪手状态
+    sniperRunning: false,
+    sniperOver: false,
+    sniperHearts: 3,
+    sniperStreak: 0,
+    sniperQueue: [],
+    sniperIdx: 0,
+    sniperFeedback: null,       // { ok, note, picked }
+    // 20分钟番茄钟状态
+    pomoMins: 20,
+    pomoLeft: 20 * 60,
+    pomoRunning: false,
+    pomoTimerId: null
   };
 
   // ==================== 工具函数 ====================
@@ -152,7 +186,7 @@
     return customs.concat(DATA.VOCAB, redbook);
   }
 
-  // 获取全部语法（内置 + 用户自定义语法）
+  // 获取全部语法（自定义 + 核心保过 32 条 + N2 蓝宝书核心 100 条）
   function getAllGrammar() {
     var customs = state.customItems
       .filter(function (c) { return c.type === "grammar"; })
@@ -169,7 +203,8 @@
           hot: true
         };
       });
-    return customs.concat(DATA.GRAMMAR);
+    var bluebook = DATA.BLUEBOOK_GRAMMAR || [];
+    return customs.concat(DATA.GRAMMAR, bluebook);
   }
 
   function getQuizById(id) {
@@ -237,13 +272,55 @@
       badge.textContent = String(m.wrongCount);
       badge.style.display = m.wrongCount > 0 ? "inline-flex" : "none";
     }
+    var om = getOmamoriInfo(state.xp || 0);
+    var oi = document.getElementById("omamori-icon");
+    var ot = document.getElementById("omamori-title");
+    var ox = document.getElementById("omamori-xp");
+    if (oi) oi.textContent = om.current.icon;
+    if (ot) ot.textContent = "Lv." + om.current.level + " " + om.current.title;
+    if (ox) ox.textContent = (state.xp || 0) + " XP";
+  }
+
+  function getOmamoriInfo(xp) {
+    var levels = DATA.OMAMORI_LEVELS || [{ level: 1, minXp: 0, icon: "🌱", title: "N3 起步御守", desc: "" }];
+    var current = levels[0];
+    var next = null;
+    for (var i = 0; i < levels.length; i++) {
+      if (xp >= levels[i].minXp) {
+        current = levels[i];
+        next = levels[i + 1] || null;
+      }
+    }
+    var pct = 100;
+    if (next) {
+      pct = Math.min(100, Math.round(((xp - current.minXp) / (next.minXp - current.minXp)) * 100));
+    }
+    return { current: current, next: next, pct: pct };
+  }
+
+  function awardXp(delta, toastText) {
+    if (!delta) return;
+    var beforeLv = getOmamoriInfo(state.xp || 0).current.level;
+    state.xp = (state.xp || 0) + delta;
+    var afterOm = getOmamoriInfo(state.xp);
+    saveState();
+    if (afterOm.current.level > beforeLv) {
+      showToast("🎉 御守升级！" + afterOm.current.icon + " 晋升为 Lv." + afterOm.current.level + "「" + afterOm.current.title + "」！");
+    } else if (toastText) {
+      showToast(toastText);
+    }
   }
 
   // ==================== 导航切换 ====================
   function switchTab(tab, subTarget) {
     stopQuizTimer();
     stopExamTimer();
+    stopMatchTimer();
     ui.activeTab = tab;
+
+    if (tab === "games" && subTarget) {
+      ui.gameSubTab = subTarget;
+    }
 
     if (tab === "confusables" && subTarget) {
       render();
@@ -301,6 +378,9 @@
     } else if (ui.activeTab === "study") {
       main.innerHTML = renderStudy();
       bindStudyEvents();
+    } else if (ui.activeTab === "games") {
+      main.innerHTML = renderGames();
+      bindGamesEvents();
     } else if (ui.activeTab === "confusables") {
       main.innerHTML = renderConfusables();
       bindConfusablesEvents();
@@ -393,10 +473,10 @@
             '<h2 class="hero-title">N2 最后 7 天：抓大放小，稳拿 90+ 及格线！</h2>' +
             '<p class="hero-sub">当前策略：跳过生僻冷门坑，优先消灭你的两大高频失分点（<strong>に応じて/につれて</strong>、<strong>助词に/を/で</strong>），稳吃★排序、信息检索与听解即时应答红利。</p>' +
             '<div class="hero-actions">' +
-              '<button class="hero-btn hero-btn-accent js-jump" data-tab="exams" data-target="">📜 做一套 N2 全真套卷（估分）</button>' +
-              '<button class="hero-btn js-jump" data-tab="quiz" data-target="history">🔥 12道个人历史错题</button>' +
+              '<button class="hero-btn hero-btn-accent js-jump" data-tab="exams" data-target="">📜 做一套 N2 全真套卷</button>' +
+              '<button class="hero-btn hero-btn-gold js-jump" data-tab="games" data-target="match">🎮 60秒趣味消消乐</button>' +
+              '<button class="hero-btn js-jump" data-tab="quiz" data-target="bluebook">📘 蓝宝书语法秒杀</button>' +
               '<button class="hero-btn js-jump" data-tab="playbook" data-target="hacks">⚡ 考场答题＆蒙题技巧</button>' +
-              '<button class="hero-btn js-jump" data-tab="study" data-target="personal">📖 赤シート抽背亲查词</button>' +
             '</div>' +
           '</div>' +
           '<div class="pass-rules-box">' +
@@ -414,7 +494,7 @@
           '<div class="section-desc">红牌必重背：' + m.vRed + ' 词</div>' +
         '</div>' +
         '<div class="stat-card">' +
-          '<div class="stat-label">📘 32核心语法掌握</div>' +
+          '<div class="stat-label">📘 蓝宝书 &amp; 核心语法</div>' +
           '<div class="stat-value">' + m.gMastered + ' <small style="font-size:14px;color:var(--ink-muted)">/ ' + m.gTotal + '</small></div>' +
           '<div class="progress-track"><div class="progress-fill indigo" style="width:' + m.gPct + '%"></div></div>' +
           '<div class="section-desc">红牌待巩固：' + m.gRed + ' 条</div>' +
@@ -474,9 +554,13 @@
     document.querySelectorAll(".js-task-check").forEach(function (cb) {
       cb.addEventListener("change", function () {
         var tid = cb.getAttribute("data-task-id");
-        if (cb.checked) state.sprintDone[tid] = true;
-        else delete state.sprintDone[tid];
-        saveState();
+        if (cb.checked) {
+          state.sprintDone[tid] = true;
+          awardXp(15, "✅ 打卡完成！+15 XP");
+        } else {
+          delete state.sprintDone[tid];
+          saveState();
+        }
         render();
       });
     });
@@ -508,11 +592,17 @@
     var list = getAllGrammar();
     var q = (ui.vocabSearch || "").trim().toLowerCase();
     return list.filter(function (item) {
-      if (ui.grammarGroup !== "all" && item.group !== ui.grammarGroup) return false;
+      if (ui.grammarGroup === "bluebook-all") {
+        if (item.group.indexOf("📘 蓝宝书") !== 0) return false;
+      } else if (ui.grammarGroup === "core32") {
+        if (item.group.indexOf("📘 蓝宝书") === 0 || item.group === "我的自定义语法") return false;
+      } else if (ui.grammarGroup !== "all" && item.group !== ui.grammarGroup) {
+        return false;
+      }
       var st = state.grammarStatus[item.id] || "unseen";
       if (ui.vocabStatusFilter !== "all" && st !== ui.vocabStatusFilter) return false;
       if (q) {
-        var hay = (item.pattern + " " + item.meaning + " " + item.formula + " " + item.example).toLowerCase();
+        var hay = (item.pattern + " " + item.connection + " " + item.meaning + " " + item.formula + " " + item.example).toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
@@ -634,9 +724,18 @@
         '<div class="mb-12 section-desc">当前显示 <strong>' + filteredV.length + '</strong> 个单词（点击红色遮罩块可单独揭晓）</div>' +
         '<div class="vocab-grid">' + cardsHtml + '</div>';
     } else {
-      var groups = ["all"];
+      var bbCount = allG.filter(function (g) { return g.group.indexOf("📘 蓝宝书") === 0; }).length;
+      var coreCount = allG.filter(function (g) { return g.group.indexOf("📘 蓝宝书") !== 0 && g.group !== "我的自定义语法"; }).length;
+      var groupFilters = [
+        { k: "all", label: "全部 (" + allG.length + ")" },
+        { k: "bluebook-all", label: "📘 N2蓝宝书核心 (" + bbCount + ")" },
+        { k: "core32", label: "🔥 90分保过精华 (" + coreCount + ")" }
+      ];
       allG.forEach(function (g) {
-        if (groups.indexOf(g.group) === -1) groups.push(g.group);
+        if (!groupFilters.some(function (x) { return x.k === g.group; })) {
+          var cnt = allG.filter(function (x) { return x.group === g.group; }).length;
+          groupFilters.push({ k: g.group, label: g.group + " (" + cnt + ")" });
+        }
       });
       var filteredG = getFilteredGrammar();
 
@@ -674,12 +773,12 @@
       bodyHtml =
         '<div class="toolbar">' +
           '<div class="toolbar-group">' +
-            groups.map(function (gr) {
-              return '<button class="pill-filter js-ggroup ' + (ui.grammarGroup === gr ? "active" : "") + '" data-group="' + escapeHtml(gr) + '">' + (gr === "all" ? "全部逻辑组 (" + allG.length + ")" : escapeHtml(gr)) + '</button>';
+            groupFilters.map(function (gr) {
+              return '<button class="pill-filter js-ggroup ' + (ui.grammarGroup === gr.k ? "active" : "") + '" data-group="' + escapeHtml(gr.k) + '">' + escapeHtml(gr.label) + '</button>';
             }).join("") +
           '</div>' +
           '<div class="toolbar-group">' +
-            '<input type="search" class="search-input" id="study-search" placeholder="搜索句型 / 中文 / 口诀..." value="' + escapeHtml(ui.vocabSearch) + '" />' +
+            '<input type="search" class="search-input" id="study-search" placeholder="搜索句型 / 接续 / 中文 / 口诀..." value="' + escapeHtml(ui.vocabSearch) + '" />' +
             '<select id="study-status-filter" class="search-input" style="min-width:130px;">' +
               '<option value="all"' + (ui.vocabStatusFilter === "all" ? " selected" : "") + '>全部状态</option>' +
               '<option value="red"' + (ui.vocabStatusFilter === "red" ? " selected" : "") + '>🔴 只看红牌</option>' +
@@ -689,19 +788,19 @@
             '</select>' +
           '</div>' +
         '</div>' +
-        '<div class="mb-12 section-desc">当前显示 <strong>' + filteredG.length + '</strong> 条保过核心语法</div>' +
+        '<div class="mb-12 section-desc">当前显示 <strong>' + filteredG.length + '</strong> 条 N2 蓝宝书 &amp; 保过核心语法（点红色遮罩块可单独揭晓）</div>' +
         '<div class="vocab-grid">' + gCardsHtml + '</div>';
     }
 
     return (
       '<div class="section-header">' +
         '<div>' +
-          '<h2 class="section-title">📖 N2 红宝书核心词库 &amp; 个人词库 · 遮罩抽背</h2>' +
-          '<p class="section-desc">收录 200 词 N2 红宝书 5 大考纲核心词（名词/动词复合动词/形容词/副词拟声词/外来语）＋ 140 词个人亲查/冲刺词，共 340 词 + 32 核心语法</p>' +
+          '<h2 class="section-title">📖 红宝书词库 &amp; 蓝宝书语法 · 赤シート抽背</h2>' +
+          '<p class="section-desc">📕 红宝书核心 200 词 ＋ 个人 140 词（共 340 词）｜ 📘 蓝宝书核心 100 语法 ＋ 精华 32 条（共 132 语法）</p>' +
         '</div>' +
         '<div class="toolbar-group">' +
-          '<button class="btn ' + (isVocab ? "btn-primary" : "") + '" id="subtab-vocab">📖 专属词库 (' + allV.length + ')</button>' +
-          '<button class="btn ' + (!isVocab ? "btn-primary" : "") + '" id="subtab-grammar">📘 32核心语法 (' + allG.length + ')</button>' +
+          '<button class="btn ' + (isVocab ? "btn-primary" : "") + '" id="subtab-vocab">📕 红宝书 &amp; 词库 (' + allV.length + ')</button>' +
+          '<button class="btn ' + (!isVocab ? "btn-primary" : "") + '" id="subtab-grammar">📘 蓝宝书 &amp; 语法 (' + allG.length + ')</button>' +
         '</div>' +
       '</div>' +
       akasheetBar +
@@ -885,7 +984,8 @@
         var val = b.getAttribute("data-val");
         var map = isVocab ? state.vocabStatus : state.grammarStatus;
         map[item.id] = val;
-        saveState();
+        if (val === "mastered") awardXp(3);
+        else saveState();
         if (ui.flashcards.index < ui.flashcards.list.length - 1) {
           ui.flashcards.index++;
           ui.flashcards.revealed = false;
@@ -894,6 +994,519 @@
           showToast("🎉 本组翻卡抽背已全部完成！");
           closeFlashcardModal();
         }
+      });
+    });
+  }
+
+  // ============================================================================
+  // VIEW 2B: 🎮 趣味闯关记忆馆（60秒消消乐 + 助词/蓝宝书神枪手 + 24脑洞谐音卡 + 番茄钟）
+  // ============================================================================
+  function stopMatchTimer() {
+    if (ui.matchTimerId) {
+      clearInterval(ui.matchTimerId);
+      ui.matchTimerId = null;
+    }
+  }
+
+  function stopPomoTimer() {
+    if (ui.pomoTimerId) {
+      clearInterval(ui.pomoTimerId);
+      ui.pomoTimerId = null;
+    }
+    ui.pomoRunning = false;
+  }
+
+  function getMatchPoolItems(poolKey) {
+    if (poolKey === "redbook") {
+      return (DATA.REDBOOK_VOCAB || []).map(function (v) {
+        return { id: v.id, jp: v.word, kana: v.kana, cn: v.meaning, kind: "vocab" };
+      });
+    }
+    if (poolKey === "personal") {
+      return DATA.VOCAB.filter(function (v) { return v.cat === "personal" || v.cat === "sprint"; }).map(function (v) {
+        return { id: v.id, jp: v.word, kana: v.kana, cn: v.meaning, kind: "vocab" };
+      });
+    }
+    if (poolKey === "bluebook") {
+      return getAllGrammar().map(function (g) {
+        return { id: g.id, jp: g.pattern.replace(/（[^）]*）/g, ""), kana: g.connection, cn: g.meaning, kind: "grammar" };
+      });
+    }
+    // 红牌与模糊词专属，不够5个自动用高频词补齐
+    var reds = getAllVocab().filter(function (v) {
+      var st = state.vocabStatus[v.id];
+      return st === "red" || st === "shaky";
+    }).map(function (v) {
+      return { id: v.id, jp: v.word, kana: v.kana, cn: v.meaning, kind: "vocab" };
+    });
+    if (reds.length < 5) {
+      return getMatchPoolItems("personal");
+    }
+    return reds;
+  }
+
+  function dealMatchBoard() {
+    var pool = shuffleCopy(getMatchPoolItems(ui.matchPool));
+    ui.matchPairs = pool.slice(0, 5);
+    ui.matchRightOrder = shuffleCopy([0, 1, 2, 3, 4].slice(0, ui.matchPairs.length));
+    ui.matchMatchedIds = {};
+    ui.matchSelLeft = null;
+    ui.matchSelRight = null;
+  }
+
+  function startMatchBlitz() {
+    stopMatchTimer();
+    ui.matchRunning = true;
+    ui.matchFinished = false;
+    ui.matchTimeLeft = 60;
+    ui.matchScore = 0;
+    ui.matchCombo = 0;
+    ui.matchMaxCombo = 0;
+    ui.matchCleared = 0;
+    dealMatchBoard();
+    ui.matchTimerId = setInterval(function () {
+      if (!ui.matchRunning || ui.activeTab !== "games") return;
+      ui.matchTimeLeft--;
+      var el = document.getElementById("match-time-val");
+      if (el) el.textContent = ui.matchTimeLeft + "s";
+      if (ui.matchTimeLeft <= 0) {
+        finishMatchBlitz();
+      }
+    }, 1000);
+    render();
+  }
+
+  function finishMatchBlitz() {
+    stopMatchTimer();
+    ui.matchRunning = false;
+    ui.matchFinished = true;
+    if (ui.matchScore > (state.matchBestScore || 0)) {
+      state.matchBestScore = ui.matchScore;
+    }
+    var bonus = Math.max(10, Math.round(ui.matchCleared * 2));
+    awardXp(bonus, "⚡ 60秒消消乐完成！斩获 +" + bonus + " XP");
+    render();
+  }
+
+  function startSniperGame() {
+    ui.sniperRunning = true;
+    ui.sniperOver = false;
+    ui.sniperHearts = 3;
+    ui.sniperStreak = 0;
+    ui.sniperQueue = shuffleCopy(DATA.SNIPER_TARGETS || []);
+    ui.sniperIdx = 0;
+    ui.sniperFeedback = null;
+    render();
+  }
+
+  function renderGames() {
+    var sub = ui.gameSubTab;
+    var om = getOmamoriInfo(state.xp || 0);
+    var nextText = om.next
+      ? "再赚 " + (om.next.minXp - (state.xp || 0)) + " XP 升级「" + om.next.icon + " " + om.next.title + "」"
+      : "已登顶最高段位！12/6 必胜合格！";
+
+    var bannerHtml =
+      '<div class="game-banner">' +
+        '<div>' +
+          '<span class="badge badge-warn" style="margin-bottom:6px;">⛩️ 合格御守养成系统</span>' +
+          '<h2 style="margin:2px 0 4px;font-size:21px;font-weight:900;">' + om.current.icon + ' Lv.' + om.current.level + ' ' + escapeHtml(om.current.title) + '（' + (state.xp || 0) + ' XP）</h2>' +
+          '<p style="margin:0;font-size:13px;opacity:0.88;">' + escapeHtml(om.current.desc) + ' · ' + escapeHtml(nextText) + '</p>' +
+          '<div class="progress-track mt-12" style="max-width:360px;background:rgba(255,255,255,0.2);"><div class="progress-fill amber" style="width:' + om.pct + '%"></div></div>' +
+        '</div>' +
+        '<div class="pomo-box" style="min-width:290px;">' +
+          '<div>' +
+            '<div style="font-size:12px;font-weight:800;color:var(--accent-red-dark);">🍅 20分钟专心冲刺番茄钟（完成 +25 XP）</div>' +
+            '<div class="pomo-clock" id="pomo-clock">' + formatTime(ui.pomoLeft) + '</div>' +
+          '</div>' +
+          '<div style="display:flex;flex-direction:column;gap:6px;">' +
+            '<div style="display:flex;gap:5px;">' +
+              '<button class="btn btn-sm ' + (ui.pomoRunning ? "btn-danger" : "btn-primary") + '" id="btn-pomo-toggle">' + (ui.pomoRunning ? "⏸ 暂停" : "▶ 开始") + '</button>' +
+              '<button class="btn btn-sm" id="btn-pomo-reset">↺ 重置</button>' +
+            '</div>' +
+            '<div style="display:flex;gap:4px;">' +
+              [5, 15, 20, 25].map(function (m) {
+                return '<button class="pill-filter js-pomo-min ' + (ui.pomoMins === m ? "active" : "") + '" style="padding:2px 8px;font-size:11px;" data-min="' + m + '">' + m + '分</button>';
+              }).join("") +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    var bodyHtml = "";
+
+    // -------- 子模式 1: ⚡ 60秒闪电消消乐 --------
+    if (sub === "match") {
+      var pools = [
+        { k: "redbook", label: "📕 红宝书核心词 (200)" },
+        { k: "personal", label: "🔥 个人亲查+冲刺词" },
+        { k: "bluebook", label: "📘 蓝宝书语法 (132)" },
+        { k: "red", label: "🔴 我的红牌/模糊词" }
+      ];
+
+      var stageHtml = "";
+      if (ui.matchFinished) {
+        stageHtml =
+          '<div class="card" style="text-align:center;padding:30px 20px;">' +
+            '<span class="badge badge-success">⚡ 60秒极限冲刺结束！</span>' +
+            '<h2 style="font-size:34px;margin:10px 0 4px;color:var(--ink-primary);">得分：' + ui.matchScore + ' 分</h2>' +
+            '<p class="section-desc">消除对数：<strong>' + ui.matchCleared + '</strong> 组 ｜ 本局最高连击：<strong>🔥 x' + ui.matchMaxCombo + '</strong> ｜ 历史最高分：<strong>' + (state.matchBestScore || 0) + '</strong></p>' +
+            '<div style="margin-top:16px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">' +
+              '<button class="btn btn-primary" id="btn-match-start">⚡ 再来一局 60 秒挑战！</button>' +
+              '<button class="btn" id="btn-goto-sniper">🎯 切换：助词神枪手 →</button>' +
+            '</div>' +
+          '</div>';
+      } else if (!ui.matchRunning) {
+        stageHtml =
+          '<div class="card" style="text-align:center;padding:32px 20px;">' +
+            '<h3 style="margin:0 0 8px;font-size:20px;color:var(--ink-primary);">⚡ 60秒闪电消消乐 · 训练 1.5 秒条件反射！</h3>' +
+            '<p class="section-desc" style="max-width:560px;margin:0 auto 16px;">左边点日语词/语法，右边点对应中文释义！配对成功自动发日语原音并累积连击 Combo，历史最高分：<strong>' + (state.matchBestScore || 0) + ' 分</strong>。</p>' +
+            '<button class="btn btn-danger" id="btn-match-start" style="font-size:15px;padding:11px 22px;">🚀 开始 60 秒极限挑战</button>' +
+          '</div>';
+      } else {
+        var leftHtml = ui.matchPairs.map(function (p, idx) {
+          var isMatched = !!ui.matchMatchedIds[p.id];
+          var isSel = ui.matchSelLeft === idx;
+          return (
+            '<button type="button" class="match-tile js-match-left ' + (isMatched ? "matched" : "") + ' ' + (isSel ? "selected" : "") + '" data-lidx="' + idx + '"' + (isMatched ? " disabled" : "") + '>' +
+              '<span>' + escapeHtml(p.jp) + '</span>' +
+              (ui.matchShowKana && p.kana ? '<small style="font-size:11.5px;color:var(--accent-indigo);font-weight:600;">' + escapeHtml(p.kana) + '</small>' : '') +
+            '</button>'
+          );
+        }).join("");
+
+        var rightHtml = ui.matchRightOrder.map(function (origIdx, rPos) {
+          var p = ui.matchPairs[origIdx];
+          var isMatched = !!ui.matchMatchedIds[p.id];
+          var isSel = ui.matchSelRight === rPos;
+          return (
+            '<button type="button" class="match-tile js-match-right ' + (isMatched ? "matched" : "") + ' ' + (isSel ? "selected" : "") + '" data-rpos="' + rPos + '" data-orig="' + origIdx + '"' + (isMatched ? " disabled" : "") + '>' +
+              '<span>' + escapeHtml(p.cn) + '</span>' +
+            '</button>'
+          );
+        }).join("");
+
+        stageHtml =
+          '<div class="card">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid #ede6da;">' +
+              '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
+                '<span class="badge badge-danger" style="font-size:14px;padding:5px 12px;">⏱ <span id="match-time-val">' + ui.matchTimeLeft + 's</span></span>' +
+                '<span class="badge badge-info" style="font-size:14px;padding:5px 12px;">得分：' + ui.matchScore + '</span>' +
+                (ui.matchCombo >= 2 ? '<span class="combo-pill">🔥 COMBO x' + ui.matchCombo + '</span>' : '<span class="badge badge-neutral">连击 x' + ui.matchCombo + '</span>') +
+              '</div>' +
+              '<div style="display:flex;gap:8px;">' +
+                '<button class="btn btn-sm" id="btn-match-kana">' + (ui.matchShowKana ? "🙈 隐藏假名提示" : "👁️ 显示假名提示") + '</button>' +
+                '<button class="btn btn-sm" id="btn-match-stop">结束本局</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="match-board">' +
+              '<div class="match-col">' + leftHtml + '</div>' +
+              '<div class="match-col">' + rightHtml + '</div>' +
+            '</div>' +
+          '</div>';
+      }
+
+      bodyHtml =
+        '<div class="toolbar">' +
+          '<div class="toolbar-group">' +
+            '<span style="font-size:13px;font-weight:800;color:var(--ink-primary);">选择题库池：</span>' +
+            pools.map(function (pl) {
+              return '<button class="pill-filter js-match-pool ' + (ui.matchPool === pl.k ? "active" : "") + '" data-pool="' + pl.k + '">' + pl.label + '</button>';
+            }).join("") +
+          '</div>' +
+        '</div>' +
+        stageHtml;
+    }
+
+    // -------- 子模式 2: 🎯 助词 & 蓝宝书接续神枪手（三命生存） --------
+    else if (sub === "sniper") {
+      if (!ui.sniperRunning && !ui.sniperOver) {
+        bodyHtml =
+          '<div class="card" style="text-align:center;padding:34px 20px;">' +
+            '<span class="badge badge-danger mb-12">直击你最易错的助词に/を/で ＋ 蓝宝书核心接续</span>' +
+            '<h3 style="margin:6px 0 8px;font-size:21px;color:var(--ink-primary);">🎯 助词 &amp; 接续神枪手 · 三命生存挑战</h3>' +
+            '<p class="section-desc" style="max-width:560px;margin:0 auto 18px;">开局 3 颗红心 ❤️❤️❤️，共 36 道高频靶题随机出枪！连对攒 XP，历史最高连击：<strong>' + (state.sniperBestStreak || 0) + ' 连击</strong>。</p>' +
+            '<button class="btn btn-primary" id="btn-sniper-start" style="font-size:15px;padding:11px 22px;">🎯 装弹开火（开始挑战）</button>' +
+          '</div>';
+      } else if (ui.sniperOver) {
+        var won = ui.sniperHearts > 0;
+        bodyHtml =
+          '<div class="card" style="text-align:center;padding:32px 20px;">' +
+            '<span class="badge ' + (won ? "badge-success" : "badge-danger") + '">' + (won ? "🏆 全 36 靶大满贯通关！" : "💥 挑战结束！") + '</span>' +
+            '<h2 style="font-size:32px;margin:10px 0 6px;color:var(--ink-primary);">本局连击：' + ui.sniperStreak + ' 靶</h2>' +
+            '<p class="section-desc">历史最高连击记录：<strong>' + (state.sniperBestStreak || 0) + ' 靶</strong></p>' +
+            '<button class="btn btn-primary mt-16" id="btn-sniper-start">↻ 再挑战一次！</button>' +
+          '</div>';
+      } else {
+        var cur = ui.sniperQueue[ui.sniperIdx];
+        var heartsStr = "";
+        for (var h = 0; h < 3; h++) heartsStr += h < ui.sniperHearts ? "❤️" : "🖤";
+        var fb = ui.sniperFeedback;
+
+        bodyHtml =
+          '<div class="card">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">' +
+              '<div style="font-size:18px;letter-spacing:2px;">' + heartsStr + '</div>' +
+              '<div style="display:flex;gap:8px;align-items:center;">' +
+                (ui.sniperStreak >= 3 ? '<span class="combo-pill">🔥 ' + ui.sniperStreak + ' 连击</span>' : '<span class="badge badge-info">当前连击：' + ui.sniperStreak + '</span>') +
+                '<span class="badge badge-neutral">第 ' + (ui.sniperIdx + 1) + ' / ' + ui.sniperQueue.length + ' 靶</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="sniper-stage">' +
+              '<div class="badge badge-neutral">1 秒锁定正确助词 / 接续</div>' +
+              '<div class="sniper-phrase">' +
+                escapeHtml(cur.left) +
+                '<span class="sniper-blank">' + (fb ? escapeHtml(cur.options[cur.answer]) : "？") + '</span>' +
+                escapeHtml(cur.right) +
+              '</div>' +
+              '<div class="sniper-grid">' +
+                cur.options.map(function (opt, oi) {
+                  var cls = "";
+                  if (fb) {
+                    if (oi === cur.answer) cls = "btn-success";
+                    else if (oi === fb.picked) cls = "btn-danger";
+                  }
+                  return '<button type="button" class="btn ' + cls + ' js-sniper-opt" style="padding:13px;font-size:16px;" data-oi="' + oi + '"' + (fb ? " disabled" : "") + '>' + escapeHtml(opt) + '</button>';
+                }).join("") +
+              '</div>' +
+              (fb
+                ? '<div class="quiz-feedback ' + (fb.ok ? "ok" : "err") + '" style="max-width:520px;margin:16px auto 0;text-align:left;">' +
+                    '<strong>' + (fb.ok ? "✅ 精准命中！+4 XP" : "❌ 偏靶扣一颗心！正确：" + escapeHtml(cur.options[cur.answer])) + '</strong>' +
+                    '<div style="margin-top:4px;">💡 ' + escapeHtml(cur.note) + '</div>' +
+                    '<div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;">' +
+                      '<button class="tts-btn js-tts" data-text="' + escapeHtml(cur.left + cur.options[cur.answer] + cur.right) + '">🔊 听完整搭配</button>' +
+                      '<button class="btn btn-sm btn-primary" id="btn-sniper-next">' + (ui.sniperHearts <= 0 ? "查看战绩 →" : "下一靶 →") + '</button>' +
+                    '</div>' +
+                  '</div>'
+                : '') +
+            '</div>' +
+          '</div>';
+      }
+    }
+
+    // -------- 子模式 3: 😂 24张脑洞谐音 & 画面速记卡 --------
+    else {
+      var list = DATA.MNEMONICS || [];
+      var doneCnt = list.filter(function (x) { return !!(state.mnemonicDone && state.mnemonicDone[x.id]); }).length;
+      bodyHtml =
+        '<div class="section-header" style="margin-bottom:12px;">' +
+          '<p class="section-desc" style="margin:0;">专门治“死背十遍还是忘”的 N2 硬骨头！用搞笑谐音 + 拆字画面 3 秒记住（已打卡 <strong>' + doneCnt + ' / ' + list.length + '</strong> 张）</p>' +
+        '</div>' +
+        '<div class="grid-2">' +
+          list.map(function (mn) {
+            var learned = !!(state.mnemonicDone && state.mnemonicDone[mn.id]);
+            return (
+              '<article class="mnemonic-card ' + (learned ? "learned" : "") + '">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                  '<span class="badge badge-info">' + escapeHtml(mn.tag) + '</span>' +
+                  '<button class="tts-btn js-tts" data-text="' + escapeHtml(mn.word.split(" ")[0] + "。" + mn.example) + '">🔊 朗读</button>' +
+                '</div>' +
+                '<div class="vocab-word-row">' +
+                  '<span class="vocab-word">' + escapeHtml(mn.word) + '</span>' +
+                  '<span class="vocab-kana">' + escapeHtml(mn.kana) + '</span>' +
+                '</div>' +
+                '<div class="vocab-meaning">' + escapeHtml(mn.meaning) + '</div>' +
+                '<div class="mnemonic-hook">' + escapeHtml(mn.hook) + '</div>' +
+                '<div style="font-size:13px;color:var(--ink-body);">' + escapeHtml(mn.story) + '</div>' +
+                '<div class="vocab-example" style="margin-top:2px;">例：' + escapeHtml(mn.example) + '</div>' +
+                '<div style="display:flex;justify-content:flex-end;padding-top:4px;">' +
+                  '<button class="btn btn-sm ' + (learned ? "btn-success" : "btn-primary") + ' js-mn-toggle" data-id="' + mn.id + '">' + (learned ? "✅ 已焊死在脑子里！" : "😂 记住了！打卡 +5 XP") + '</button>' +
+                '</div>' +
+              '</article>'
+            );
+          }).join("") +
+        '</div>';
+    }
+
+    return (
+      '<div class="section-header">' +
+        '<div>' +
+          '<h2 class="section-title">🎮 趣味闯关记忆馆 · 玩着把红蓝宝书刻进脑子</h2>' +
+          '<p class="section-desc">告别枯燥死记硬背：60秒闪电消消乐 + 助词/蓝宝书神枪手 + 24张脑洞谐音卡 + 20分钟番茄冲刺</p>' +
+        '</div>' +
+        '<div class="toolbar-group">' +
+          '<button class="btn ' + (sub === "match" ? "btn-danger" : "") + '" id="gm-tab-match">⚡ 60秒闪电消消乐</button>' +
+          '<button class="btn ' + (sub === "sniper" ? "btn-primary" : "") + '" id="gm-tab-sniper">🎯 助词/接续神枪手</button>' +
+          '<button class="btn ' + (sub === "mnemonics" ? "btn-success" : "") + '" id="gm-tab-mn">😂 24张脑洞谐音卡</button>' +
+        '</div>' +
+      '</div>' +
+      bannerHtml +
+      bodyHtml
+    );
+  }
+
+  function bindGamesEvents() {
+    var tm = document.getElementById("gm-tab-match");
+    var ts = document.getElementById("gm-tab-sniper");
+    var tmn = document.getElementById("gm-tab-mn");
+    if (tm) tm.addEventListener("click", function () { ui.gameSubTab = "match"; render(); });
+    if (ts) ts.addEventListener("click", function () { stopMatchTimer(); ui.matchRunning = false; ui.gameSubTab = "sniper"; render(); });
+    if (tmn) tmn.addEventListener("click", function () { stopMatchTimer(); ui.matchRunning = false; ui.gameSubTab = "mnemonics"; render(); });
+
+    // 番茄钟事件
+    var pomoToggle = document.getElementById("btn-pomo-toggle");
+    if (pomoToggle) {
+      pomoToggle.addEventListener("click", function () {
+        if (ui.pomoRunning) {
+          stopPomoTimer();
+        } else {
+          ui.pomoRunning = true;
+          ui.pomoTimerId = setInterval(function () {
+            if (!ui.pomoRunning) return;
+            ui.pomoLeft--;
+            var ck = document.getElementById("pomo-clock");
+            if (ck) ck.textContent = formatTime(Math.max(0, ui.pomoLeft));
+            if (ui.pomoLeft <= 0) {
+              stopPomoTimer();
+              ui.pomoLeft = ui.pomoMins * 60;
+              awardXp(25, "🍅 专注番茄冲刺完成！奖励 +25 XP，起来喝口水休息 3 分钟吧！");
+              if (ui.activeTab === "games") render();
+            }
+          }, 1000);
+        }
+        render();
+      });
+    }
+    var pomoReset = document.getElementById("btn-pomo-reset");
+    if (pomoReset) {
+      pomoReset.addEventListener("click", function () {
+        stopPomoTimer();
+        ui.pomoLeft = ui.pomoMins * 60;
+        render();
+      });
+    }
+    document.querySelectorAll(".js-pomo-min").forEach(function (b) {
+      b.addEventListener("click", function () {
+        stopPomoTimer();
+        ui.pomoMins = Number(b.getAttribute("data-min"));
+        ui.pomoLeft = ui.pomoMins * 60;
+        render();
+      });
+    });
+
+    // 消消乐事件
+    document.querySelectorAll(".js-match-pool").forEach(function (b) {
+      b.addEventListener("click", function () {
+        stopMatchTimer();
+        ui.matchRunning = false;
+        ui.matchFinished = false;
+        ui.matchPool = b.getAttribute("data-pool");
+        render();
+      });
+    });
+    var mStart = document.getElementById("btn-match-start");
+    if (mStart) mStart.addEventListener("click", startMatchBlitz);
+    var mStop = document.getElementById("btn-match-stop");
+    if (mStop) mStop.addEventListener("click", finishMatchBlitz);
+    var mKana = document.getElementById("btn-match-kana");
+    if (mKana) mKana.addEventListener("click", function () { ui.matchShowKana = !ui.matchShowKana; render(); });
+    var gotoSn = document.getElementById("btn-goto-sniper");
+    if (gotoSn) gotoSn.addEventListener("click", function () { ui.gameSubTab = "sniper"; render(); });
+
+    function tryCheckMatch() {
+      if (ui.matchSelLeft === null || ui.matchSelRight === null) return;
+      var lIdx = ui.matchSelLeft;
+      var rOrig = ui.matchRightOrder[ui.matchSelRight];
+      if (lIdx === rOrig) {
+        var matchedItem = ui.matchPairs[lIdx];
+        ui.matchMatchedIds[matchedItem.id] = true;
+        ui.matchCombo++;
+        if (ui.matchCombo > ui.matchMaxCombo) ui.matchMaxCombo = ui.matchCombo;
+        ui.matchCleared++;
+        ui.matchScore += 10 + ui.matchCombo * 2;
+        ui.matchSelLeft = null;
+        ui.matchSelRight = null;
+        speakJa(matchedItem.jp);
+        if (Object.keys(ui.matchMatchedIds).length >= ui.matchPairs.length) {
+          dealMatchBoard();
+        }
+        render();
+      } else {
+        ui.matchCombo = 0;
+        var lBtn = document.querySelector('.js-match-left[data-lidx="' + lIdx + '"]');
+        var rBtn = document.querySelector('.js-match-right[data-rpos="' + ui.matchSelRight + '"]');
+        if (lBtn) lBtn.classList.add("wrong-flash");
+        if (rBtn) rBtn.classList.add("wrong-flash");
+        ui.matchSelLeft = null;
+        ui.matchSelRight = null;
+        setTimeout(function () { if (ui.activeTab === "games" && ui.matchRunning) render(); }, 340);
+      }
+    }
+
+    document.querySelectorAll(".js-match-left").forEach(function (b) {
+      b.addEventListener("click", function () {
+        ui.matchSelLeft = Number(b.getAttribute("data-lidx"));
+        if (ui.matchSelRight !== null) tryCheckMatch();
+        else render();
+      });
+    });
+    document.querySelectorAll(".js-match-right").forEach(function (b) {
+      b.addEventListener("click", function () {
+        ui.matchSelRight = Number(b.getAttribute("data-rpos"));
+        if (ui.matchSelLeft !== null) tryCheckMatch();
+        else render();
+      });
+    });
+
+    // 神枪手事件
+    var snStart = document.getElementById("btn-sniper-start");
+    if (snStart) snStart.addEventListener("click", startSniperGame);
+
+    document.querySelectorAll(".js-sniper-opt").forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (ui.sniperFeedback) return;
+        var oi = Number(b.getAttribute("data-oi"));
+        var cur = ui.sniperQueue[ui.sniperIdx];
+        var ok = oi === cur.answer;
+        if (ok) {
+          ui.sniperStreak++;
+          if (ui.sniperStreak > (state.sniperBestStreak || 0)) {
+            state.sniperBestStreak = ui.sniperStreak;
+          }
+          awardXp(4);
+        } else {
+          ui.sniperHearts--;
+          saveState();
+        }
+        ui.sniperFeedback = { ok: ok, note: cur.note, picked: oi };
+        render();
+      });
+    });
+
+    var snNext = document.getElementById("btn-sniper-next");
+    if (snNext) {
+      snNext.addEventListener("click", function () {
+        if (ui.sniperHearts <= 0 || ui.sniperIdx >= ui.sniperQueue.length - 1) {
+          ui.sniperRunning = false;
+          ui.sniperOver = true;
+          if (ui.sniperHearts > 0) awardXp(30, "🏆 36靶大满贯！奖励 +30 XP");
+        } else {
+          ui.sniperIdx++;
+          ui.sniperFeedback = null;
+        }
+        render();
+      });
+    }
+
+    // 谐音卡打卡 & 朗读
+    document.querySelectorAll(".js-mn-toggle").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var id = b.getAttribute("data-id");
+        state.mnemonicDone = state.mnemonicDone || {};
+        if (state.mnemonicDone[id]) {
+          delete state.mnemonicDone[id];
+          saveState();
+        } else {
+          state.mnemonicDone[id] = true;
+          awardXp(5, "😂 脑洞记忆打卡成功！+5 XP");
+        }
+        render();
+      });
+    });
+
+    document.querySelectorAll(".js-tts").forEach(function (b) {
+      b.addEventListener("click", function () {
+        speakJa(b.getAttribute("data-text"), state.ttsRate);
       });
     });
   }
@@ -1063,6 +1676,7 @@
     if (isCorrect) {
       state.quizHistory[q.id].correct++;
       ui.quizScore++;
+      awardXp(5);
     } else {
       state.quizHistory[q.id].wrong++;
       if (ui.quizSessionWrongs.indexOf(q.id) === -1) ui.quizSessionWrongs.push(q.id);
@@ -1079,6 +1693,7 @@
     var counts = {
       history: DATA.QUIZZES.filter(function (q) { return q.cat === "history"; }).length,
       grammar: DATA.QUIZZES.filter(function (q) { return q.cat === "grammar"; }).length,
+      bluebook: DATA.QUIZZES.filter(function (q) { return q.cat === "bluebook"; }).length,
       star: DATA.QUIZZES.filter(function (q) { return q.cat === "star"; }).length,
       vocab: DATA.QUIZZES.filter(function (q) { return q.cat === "vocab"; }).length,
       reading: DATA.QUIZZES.filter(function (q) { return q.cat === "reading"; }).length,
@@ -1088,7 +1703,8 @@
 
     var modes = [
       { id: "history", title: "🔥 历史错题回炉", sub: counts.history + " 题 · 你的真实失分点" },
-      { id: "grammar", title: "📘 语法与助词专杀", sub: counts.grammar + " 题 · 含助词第2轮" },
+      { id: "bluebook", title: "📘 蓝宝书语法秒杀", sub: counts.bluebook + " 题 · 100条核心句型" },
+      { id: "grammar", title: "🎯 助词与核心句型", sub: counts.grammar + " 题 · 含助词第2轮" },
       { id: "star", title: "⭐ ★星号排序特训", sub: counts.star + " 题 · 可视化拼句" },
       { id: "vocab", title: "🔤 词汇读音与搭配", sub: counts.vocab + " 题 · 高频易错词" },
       { id: "reading", title: "📄 阅读与信息检索", sub: counts.reading + " 题 · 含白送分检索" },
@@ -1276,7 +1892,7 @@
       '<div class="section-header">' +
         '<div>' +
           '<h2 class="section-title">⚔️ 刷题抢分实战 &amp; ★星号排序特训</h2>' +
-          '<p class="section-desc">共内置 77 道严格核对的 N2 精选题（含你的 12 道真实历史错题、助词第2轮、★可视化拼句与语音听解），答错自动入错题本</p>' +
+          '<p class="section-desc">共内置 ' + DATA.QUIZZES.length + ' 道严格核对的 N2 专项精选题（含 12 道个人历史错题、20 道蓝宝书语法秒杀、助词第2轮、★可视化拼句与语音听解），答错自动入错题本</p>' +
         '</div>' +
       '</div>' +
       '<div class="quiz-mode-grid">' + modeCardsHtml + '</div>' +
@@ -1945,6 +2561,32 @@
     var contentHtml = "";
     if (sub === "hacks") {
       var eh = DATA.EXAM_HACKS;
+      var ph = eh.phoneticHacks;
+      var phRowsHtml = ph.rules.map(function (r) {
+        return (
+          '<tr>' +
+            '<td>' + escapeHtml(r.rule) + '</td>' +
+            '<td><span class="vocab-colloc" style="font-size:12px;line-height:1.45;">' + escapeHtml(r.pattern) + '</span></td>' +
+            '<td><strong>' + escapeHtml(r.target) + '</strong></td>' +
+            '<td>' + escapeHtml(r.examples) + '</td>' +
+          '</tr>'
+        );
+      }).join("");
+
+      var phChecksHtml = ph.miniChecks.map(function (mc, mi) {
+        return (
+          '<div class="mini-quiz-box" style="margin-top:10px;">' +
+            '<p class="mini-quiz-q">' + escapeHtml(mc.q) + '</p>' +
+            '<div class="mini-options">' +
+              mc.options.map(function (opt, oi) {
+                return '<button type="button" class="mini-opt-btn js-ph-opt" data-midx="' + mi + '" data-oidx="' + oi + '">' + String.fromCharCode(65 + oi) + '. ' + escapeHtml(opt) + '</button>';
+              }).join("") +
+            '</div>' +
+            '<div class="mini-explain" id="ph-exp-' + mi + '" style="display:none;"></div>' +
+          '</div>'
+        );
+      }).join("");
+
       var p3 = eh.douyinPart3;
       var p3BlocksHtml = p3.blocks.map(function (b) {
         var bCls = b.badgeType === "danger" ? "badge-danger" : b.badgeType === "warn" ? "badge-warn" : b.badgeType === "info" ? "badge-info" : "badge-neutral";
@@ -1977,10 +2619,24 @@
 
       contentHtml =
         '<div class="conf-mantra" style="margin-top:0;">🎯 ' + escapeHtml(eh.intro) + '</div>' +
+        '<section class="conf-card" style="border:2px solid #c3d6f0;background:linear-gradient(180deg,#f5f9ff 0%,#fff 100%);">' +
+          '<div class="conf-header">' +
+            '<div>' +
+              '<span class="badge badge-info">🔥 中文母语降维打击 · 汉字读音速推公式</span>' +
+              '<h3 class="conf-title">' + escapeHtml(ph.title) + '</h3>' +
+              '<p class="section-desc">' + escapeHtml(ph.subtitle) + '</p>' +
+            '</div>' +
+          '</div>' +
+          '<div class="conf-mantra">⚡ ' + escapeHtml(ph.mantra) + '</div>' +
+          '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>转换规律</th><th>中文拼音特征</th><th>日语音读规律</th><th>N2 高频例证</th></tr></thead><tbody>' + phRowsHtml + '</tbody></table></div>' +
+          '<div class="trap-box">' + escapeHtml(ph.exceptions) + '</div>' +
+          '<h4 style="margin:14px 0 4px;color:var(--ink-primary);">⚡ 立刻体验：不背生词，用拼音公式 1 秒盲推 3 题！</h4>' +
+          phChecksHtml +
+        '</section>' +
         '<section class="conf-card" style="border:2px solid #f0b8b3;background:#fffdfb;">' +
           '<div class="conf-header">' +
             '<div>' +
-              '<span class="badge badge-danger">🔥 特别收录 · 听力 Part 3 抢分秘籍</span>' +
+              '<span class="badge badge-danger">🔥 完整收录 · 听力 Part 1～4 全系列秘籍</span>' +
               '<h3 class="conf-title">' + escapeHtml(p3.title) + '</h3>' +
               '<p class="section-desc">' + escapeHtml(p3.sourceNote) + '</p>' +
             '</div>' +
@@ -2101,6 +2757,28 @@
     if (rBtn) rBtn.addEventListener("click", function () { ui.playbookSubTab = "reading"; render(); });
     if (lBtn) lBtn.addEventListener("click", function () { ui.playbookSubTab = "listening"; render(); });
 
+    document.querySelectorAll(".js-ph-opt").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var midx = Number(btn.getAttribute("data-midx"));
+        var oidx = Number(btn.getAttribute("data-oidx"));
+        var mc = DATA.EXAM_HACKS.phoneticHacks.miniChecks[midx];
+        var siblings = btn.parentNode.querySelectorAll(".js-ph-opt");
+        siblings.forEach(function (s, si) {
+          s.classList.remove("correct", "wrong");
+          if (si === mc.answer) s.classList.add("correct");
+          else if (si === oidx) s.classList.add("wrong");
+        });
+        var expEl = document.getElementById("ph-exp-" + midx);
+        if (expEl) {
+          var ok = oidx === mc.answer;
+          expEl.style.display = "block";
+          expEl.style.borderLeftColor = ok ? "var(--accent-green)" : "var(--accent-red)";
+          expEl.innerHTML = (ok ? "<strong>✅ 1秒公式秒杀！</strong> " : "<strong>❌ 再套一次公式看看：</strong> ") + escapeHtml(mc.explain);
+          if (ok) awardXp(3);
+        }
+      });
+    });
+
     document.querySelectorAll(".js-jump").forEach(function (btn) {
       btn.addEventListener("click", function () {
         switchTab(btn.getAttribute("data-tab"), btn.getAttribute("data-target"));
@@ -2195,8 +2873,8 @@
             (state.wrongIds.length ? '<button class="btn btn-danger btn-sm" id="btn-drill-wrongs">⚔️ 一键二刷错题</button>' : '') +
           '</div>' +
           '<div class="toolbar-group mb-12">' +
-            ['all', 'history', 'grammar', 'star', 'vocab', 'reading', 'listening'].map(function (f) {
-              var names = { all: "全部", history: "历史错题", grammar: "语法助词", star: "★排序", vocab: "词汇", reading: "阅读", listening: "听力" };
+            ['all', 'history', 'bluebook', 'grammar', 'star', 'vocab', 'reading', 'listening'].map(function (f) {
+              var names = { all: "全部", history: "历史错题", bluebook: "蓝宝书语法", grammar: "助词句型", star: "★排序", vocab: "词汇", reading: "阅读", listening: "听力" };
               return '<button class="pill-filter js-wfilter ' + (ui.wrongFilter === f ? "active" : "") + '" data-wf="' + f + '">' + names[f] + '</button>';
             }).join("") +
           '</div>' +
@@ -2436,6 +3114,10 @@
     var brand = document.getElementById("brand-home");
     if (brand) {
       brand.addEventListener("click", function () { switchTab("dashboard"); });
+    }
+    var omPill = document.getElementById("omamori-pill");
+    if (omPill) {
+      omPill.addEventListener("click", function () { switchTab("games"); });
     }
 
     // 翻卡快捷键支持（Space 翻面、1/2/3 标记、Escape 关闭）

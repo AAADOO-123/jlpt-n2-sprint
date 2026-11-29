@@ -19,6 +19,7 @@
       customItems: [],        // { id, type: 'vocab'|'grammar', word, kana, meaning, collocation, tip, createdAt }
       examRecords: [],        // 历次全真模考成绩单
       xp: 0,                  // 合格御守养成经验值
+      xpClaimed: {},          // 已领取过 XP 的项目（防重复点击刷经验）
       matchBestScore: 0,      // 60秒闪电消消乐最高分
       sniperBestStreak: 0,    // 助词神枪手最高连击
       mnemonicDone: {},       // 已记住的脑洞谐音卡
@@ -118,7 +119,10 @@
     pomoMins: 20,
     pomoLeft: 20 * 60,
     pomoRunning: false,
-    pomoTimerId: null
+    pomoTimerId: null,
+    // 辨析迷你题 & 汉字公式小测已作答锁定记录（答完即锁，不可改选）
+    confAnswered: {},
+    phAnswered: {}
   };
 
   // ==================== 工具函数 ====================
@@ -309,6 +313,18 @@
     } else if (toastText) {
       showToast(toastText);
     }
+  }
+
+  // 防重复刷经验：同一个题目/打卡/词条只奖励一次 XP
+  function awardXpOnce(claimKey, delta, toastText) {
+    state.xpClaimed = state.xpClaimed || {};
+    if (state.xpClaimed[claimKey]) {
+      saveState();
+      return false;
+    }
+    state.xpClaimed[claimKey] = true;
+    awardXp(delta, toastText);
+    return true;
   }
 
   // ==================== 导航切换 ====================
@@ -556,7 +572,7 @@
         var tid = cb.getAttribute("data-task-id");
         if (cb.checked) {
           state.sprintDone[tid] = true;
-          awardXp(15, "✅ 打卡完成！+15 XP");
+          awardXpOnce("task-" + tid, 15, "✅ 打卡完成！+15 XP");
         } else {
           delete state.sprintDone[tid];
           saveState();
@@ -876,9 +892,14 @@
         var id = btn.getAttribute("data-id");
         var val = btn.getAttribute("data-val");
         var map = kind === "vocab" ? state.vocabStatus : state.grammarStatus;
-        if (map[id] === val) delete map[id];
-        else map[id] = val;
-        saveState();
+        if (map[id] === val) {
+          delete map[id];
+          saveState();
+        } else {
+          map[id] = val;
+          if (val === "mastered") awardXpOnce("master-" + kind + "-" + id, 3);
+          else saveState();
+        }
         render();
       });
     });
@@ -984,7 +1005,7 @@
         var val = b.getAttribute("data-val");
         var map = isVocab ? state.vocabStatus : state.grammarStatus;
         map[item.id] = val;
-        if (val === "mastered") awardXp(3);
+        if (val === "mastered") awardXpOnce("master-" + (isVocab ? "vocab" : "grammar") + "-" + item.id, 3);
         else saveState();
         if (ui.flashcards.index < ui.flashcards.list.length - 1) {
           ui.flashcards.index++;
@@ -1498,7 +1519,7 @@
           saveState();
         } else {
           state.mnemonicDone[id] = true;
-          awardXp(5, "😂 脑洞记忆打卡成功！+5 XP");
+          awardXpOnce("mn-" + id, 5, "😂 脑洞记忆打卡成功！+5 XP");
         }
         render();
       });
@@ -1528,9 +1549,23 @@
         );
       }).join("");
 
+      var answered = ui.confAnswered[idx];
+      var hasAns = answered !== undefined;
       var optsHtml = c.miniQuiz.options.map(function (opt, oi) {
-        return '<button class="mini-opt-btn js-mini-opt" data-cidx="' + idx + '" data-oidx="' + oi + '">' + String.fromCharCode(65 + oi) + '. ' + escapeHtml(opt) + '</button>';
+        var cls = "";
+        if (hasAns) {
+          if (oi === c.miniQuiz.answer) cls = "correct";
+          else if (oi === answered) cls = "wrong";
+        }
+        return '<button type="button" class="mini-opt-btn js-mini-opt ' + cls + '" data-cidx="' + idx + '" data-oidx="' + oi + '"' + (hasAns ? " disabled" : "") + '>' + String.fromCharCode(65 + oi) + '. ' + escapeHtml(opt) + '</button>';
       }).join("");
+
+      var expStyle = hasAns
+        ? 'display:block;border-left-color:' + (answered === c.miniQuiz.answer ? 'var(--accent-green)' : 'var(--accent-red)') + ';'
+        : 'display:none;';
+      var expContent = hasAns
+        ? (answered === c.miniQuiz.answer ? "<strong>✅ 秒杀正确！</strong> " : "<strong>❌ 差点踩坑！</strong> ") + escapeHtml(c.miniQuiz.explain)
+        : "";
 
       return (
         '<section class="conf-card" id="' + c.id + '">' +
@@ -1550,10 +1585,10 @@
           '</div>' +
           '<div class="trap-box">🚨 ' + escapeHtml(c.trap) + '</div>' +
           '<div class="mini-quiz-box">' +
-            '<div class="badge badge-info mb-12">⚡ 10秒即时秒测</div>' +
+            '<div class="badge badge-info mb-12">⚡ 10秒即时秒测' + (hasAns ? "（已作答锁定）" : "") + '</div>' +
             '<p class="mini-quiz-q">' + escapeHtml(c.miniQuiz.q) + '</p>' +
             '<div class="mini-options">' + optsHtml + '</div>' +
-            '<div class="mini-explain" id="mini-exp-' + idx + '" style="display:none;"></div>' +
+            '<div class="mini-explain" id="mini-exp-' + idx + '" style="' + expStyle + '">' + expContent + '</div>' +
           '</div>' +
         '</section>'
       );
@@ -1580,10 +1615,13 @@
     document.querySelectorAll(".js-mini-opt").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var cidx = Number(btn.getAttribute("data-cidx"));
+        if (ui.confAnswered[cidx] !== undefined) return;
         var oidx = Number(btn.getAttribute("data-oidx"));
+        ui.confAnswered[cidx] = oidx;
         var mq = DATA.CONFUSABLES[cidx].miniQuiz;
         var siblings = btn.parentNode.querySelectorAll(".js-mini-opt");
         siblings.forEach(function (s, si) {
+          s.disabled = true;
           s.classList.remove("correct", "wrong");
           if (si === mq.answer) s.classList.add("correct");
           else if (si === oidx) s.classList.add("wrong");
@@ -1594,6 +1632,7 @@
           expEl.style.display = "block";
           expEl.style.borderLeftColor = isOk ? "var(--accent-green)" : "var(--accent-red)";
           expEl.innerHTML = (isOk ? "<strong>✅ 秒杀正确！</strong> " : "<strong>❌ 差点踩坑！</strong> ") + escapeHtml(mq.explain);
+          if (isOk) awardXpOnce("conf-" + cidx, 3);
         }
       });
     });
@@ -1676,7 +1715,7 @@
     if (isCorrect) {
       state.quizHistory[q.id].correct++;
       ui.quizScore++;
-      awardXp(5);
+      awardXpOnce("quiz-" + q.id, 5);
     } else {
       state.quizHistory[q.id].wrong++;
       if (ui.quizSessionWrongs.indexOf(q.id) === -1) ui.quizSessionWrongs.push(q.id);
@@ -2574,15 +2613,28 @@
       }).join("");
 
       var phChecksHtml = ph.miniChecks.map(function (mc, mi) {
+        var ans = ui.phAnswered[mi];
+        var hasAns = ans !== undefined;
+        var expStyle = hasAns
+          ? 'display:block;border-left-color:' + (ans === mc.answer ? 'var(--accent-green)' : 'var(--accent-red)') + ';'
+          : 'display:none;';
+        var expTxt = hasAns
+          ? (ans === mc.answer ? "<strong>✅ 1秒公式秒杀！</strong> " : "<strong>❌ 再套一次公式看看：</strong> ") + escapeHtml(mc.explain)
+          : "";
         return (
           '<div class="mini-quiz-box" style="margin-top:10px;">' +
-            '<p class="mini-quiz-q">' + escapeHtml(mc.q) + '</p>' +
+            '<p class="mini-quiz-q">' + escapeHtml(mc.q) + (hasAns ? ' <span class="badge badge-neutral">已锁定</span>' : '') + '</p>' +
             '<div class="mini-options">' +
               mc.options.map(function (opt, oi) {
-                return '<button type="button" class="mini-opt-btn js-ph-opt" data-midx="' + mi + '" data-oidx="' + oi + '">' + String.fromCharCode(65 + oi) + '. ' + escapeHtml(opt) + '</button>';
+                var cls = "";
+                if (hasAns) {
+                  if (oi === mc.answer) cls = "correct";
+                  else if (oi === ans) cls = "wrong";
+                }
+                return '<button type="button" class="mini-opt-btn js-ph-opt ' + cls + '" data-midx="' + mi + '" data-oidx="' + oi + '"' + (hasAns ? " disabled" : "") + '>' + String.fromCharCode(65 + oi) + '. ' + escapeHtml(opt) + '</button>';
               }).join("") +
             '</div>' +
-            '<div class="mini-explain" id="ph-exp-' + mi + '" style="display:none;"></div>' +
+            '<div class="mini-explain" id="ph-exp-' + mi + '" style="' + expStyle + '">' + expTxt + '</div>' +
           '</div>'
         );
       }).join("");
@@ -2760,10 +2812,13 @@
     document.querySelectorAll(".js-ph-opt").forEach(function (btn) {
       btn.addEventListener("click", function () {
         var midx = Number(btn.getAttribute("data-midx"));
+        if (ui.phAnswered[midx] !== undefined) return;
         var oidx = Number(btn.getAttribute("data-oidx"));
+        ui.phAnswered[midx] = oidx;
         var mc = DATA.EXAM_HACKS.phoneticHacks.miniChecks[midx];
         var siblings = btn.parentNode.querySelectorAll(".js-ph-opt");
         siblings.forEach(function (s, si) {
+          s.disabled = true;
           s.classList.remove("correct", "wrong");
           if (si === mc.answer) s.classList.add("correct");
           else if (si === oidx) s.classList.add("wrong");
@@ -2774,7 +2829,7 @@
           expEl.style.display = "block";
           expEl.style.borderLeftColor = ok ? "var(--accent-green)" : "var(--accent-red)";
           expEl.innerHTML = (ok ? "<strong>✅ 1秒公式秒杀！</strong> " : "<strong>❌ 再套一次公式看看：</strong> ") + escapeHtml(mc.explain);
-          if (ok) awardXp(3);
+          if (ok) awardXpOnce("ph-" + midx, 3);
         }
       });
     });
@@ -3085,9 +3140,12 @@
       resetBtn.addEventListener("click", function () {
         if (window.confirm("确定要重置所有学习进度、打卡和自定义词条吗？（建议先导出 JSON 备份）")) {
           stopExamTimer();
+          stopMatchTimer();
           ui.examActiveId = null;
           ui.examSubmitted = false;
           ui.examResult = null;
+          ui.confAnswered = {};
+          ui.phAnswered = {};
           state = createDefaultState();
           saveState();
           showToast("已重置为初始状态");
@@ -3135,7 +3193,8 @@
         if (item) {
           var store = ui.flashcards.kind === "vocab" ? state.vocabStatus : state.grammarStatus;
           store[item.id] = mapVal;
-          saveState();
+          if (mapVal === "mastered") awardXpOnce("master-" + ui.flashcards.kind + "-" + item.id, 3);
+          else saveState();
           if (ui.flashcards.index < ui.flashcards.list.length - 1) {
             ui.flashcards.index++;
             ui.flashcards.revealed = false;

@@ -224,25 +224,25 @@ button, input, select, textarea {
 .main-nav-inner {
   max-width: 1160px;
   margin: 0 auto;
-  padding: 6px 14px;
+  padding: 6px 12px;
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px;
 }
 
 .nav-btn {
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-muted);
-  padding: 7px 11px;
-  border-radius: 10px;
-  font-size: 12.8px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  font-size: 12.4px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   transition: all 0.18s var(--ease-spring);
 }
 
@@ -1656,11 +1656,12 @@ button, input, select, textarea {
 .toast-container {
   position: fixed;
   right: 18px;
-  bottom: 20px;
+  top: 84px;
   z-index: 99;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  pointer-events: none;
 }
 
 .toast {
@@ -1679,18 +1680,710 @@ button, input, select, textarea {
   to   { opacity: 1; transform: translateY(0); }
 }
 
+/* ==================== 8. CodeCombat × 言葉遠征 RPG & Galgame 旗舰引擎样式 ==================== */
+.rpg-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.rpg-hud {
+  background:
+    radial-gradient(circle at 12% 20%, rgba(246, 194, 83, 0.2) 0%, transparent 40%),
+    radial-gradient(circle at 88% 80%, rgba(124, 92, 255, 0.22) 0%, transparent 45%),
+    linear-gradient(135deg, #131c33 0%, #1d2c52 55%, #26396b 100%);
+  border: 1.5px solid rgba(246, 194, 83, 0.35);
+  border-radius: var(--radius-lg);
+  padding: 16px 20px;
+  color: #fff;
+  box-shadow: 0 14px 36px rgba(15, 23, 44, 0.28);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.rpg-hero-id {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.rpg-hero-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 15px;
+  background: linear-gradient(145deg, #2d447b, #19274a);
+  border: 2px solid #f6c253;
+  box-shadow: 0 0 0 3px rgba(246, 194, 83, 0.2), 0 6px 16px rgba(0, 0, 0, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  flex-shrink: 0;
+}
+
+.rpg-hero-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rpg-hero-name {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.2px;
+}
+
+.rpg-lv-badge {
+  background: linear-gradient(135deg, #f6c253, #d98c14);
+  color: #241500;
+  font-size: 11.5px;
+  font-weight: 900;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.rpg-hud-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.rpg-stat-chip {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 11px;
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 800;
+  backdrop-filter: blur(8px);
+}
+
+.rpg-stat-chip.gems {
+  background: linear-gradient(135deg, rgba(246, 194, 83, 0.22), rgba(217, 140, 20, 0.15));
+  border-color: rgba(246, 194, 83, 0.45);
+  color: #ffe39b;
+}
+
+.rpg-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 9px 12px;
+  box-shadow: var(--shadow-sm);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rpg-subnav-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.rpg-tab-btn {
+  border: 1.5px solid var(--border-strong);
+  background: #fff;
+  color: var(--ink-primary);
+  padding: 8px 14px;
+  border-radius: 11px;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.16s var(--ease-spring);
+}
+
+.rpg-tab-btn:hover {
+  border-color: var(--ink-primary);
+  transform: translateY(-1px);
+}
+
+.rpg-tab-btn.active {
+  background: linear-gradient(135deg, #172542 0%, #2e4d8b 100%);
+  border-color: #172542;
+  color: #fff;
+  box-shadow: 0 5px 15px rgba(23, 37, 66, 0.25);
+}
+
+.rpg-tab-btn.active.gal-tab {
+  background: linear-gradient(135deg, #9d2f5d 0%, #cf4c7b 100%);
+  border-color: #9d2f5d;
+  box-shadow: 0 5px 15px rgba(157, 47, 93, 0.28);
+}
+
+/* CodeCombat 风格世界冒险地图 */
+.world-map-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 3px solid #2b3c64;
+  box-shadow: 0 18px 44px rgba(17, 27, 49, 0.28);
+  background: #142038;
+}
+
+.world-map-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  filter: saturate(1.06) contrast(1.03);
+}
+
+.world-map-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 50%, transparent 58%, rgba(12, 18, 34, 0.48) 100%);
+  pointer-events: none;
+}
+
+.world-map-paths {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.map-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transition: transform 0.2s var(--ease-spring);
+}
+
+.map-node:hover {
+  transform: translate(-50%, -56%) scale(1.07);
+  z-index: 10;
+}
+
+.map-node-pin {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  background: radial-gradient(circle at 35% 30%, #fff7df, #f5b93b);
+  border: 3px solid #fff;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48), 0 0 0 4px rgba(245, 185, 59, 0.35);
+  position: relative;
+}
+
+.map-node.cleared .map-node-pin {
+  background: radial-gradient(circle at 35% 30%, #e0fff0, #239666);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 0 4px rgba(35, 150, 102, 0.4);
+}
+
+.map-node.boss-castle .map-node-pin {
+  width: 60px;
+  height: 60px;
+  font-size: 27px;
+  background: radial-gradient(circle at 35% 30%, #ffe3e0, #d4372d);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55), 0 0 0 5px rgba(212, 55, 45, 0.42);
+}
+
+.map-node.selected .map-node-pin {
+  animation: nodePulse 1.6s infinite;
+  border-color: #ffe793;
+}
+
+@keyframes nodePulse {
+  0%, 100% { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48), 0 0 0 4px rgba(255, 224, 118, 0.5); }
+  50% { box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55), 0 0 0 11px rgba(255, 224, 118, 0.16); }
+}
+
+.map-node-label {
+  background: rgba(15, 24, 46, 0.88);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(6px);
+}
+
+.map-node-stars {
+  font-size: 11px;
+  letter-spacing: 1px;
+  background: rgba(15, 24, 46, 0.82);
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: #ffd561;
+}
+
+.map-stage-brief {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 16px;
+  background: var(--bg-card);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+  box-shadow: var(--shadow-md);
+}
+
+.map-quick-camp-card {
+  background: linear-gradient(135deg, #fff5f8 0%, #fffbf2 100%);
+  border: 1.5px solid #ecc4d2;
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.camp-mini-portrait {
+  width: 68px;
+  height: 82px;
+  border-radius: 12px;
+  object-fit: cover;
+  object-position: top center;
+  border: 2px solid #d67a9d;
+  box-shadow: 0 4px 12px rgba(157, 47, 93, 0.2);
+  flex-shrink: 0;
+}
+
+/* ==================== ⚔️ 言灵对决 RPG 战斗舞台 ==================== */
+.battle-arena-stage {
+  position: relative;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 2px solid #2b3f6e;
+  background:
+    radial-gradient(circle at 50% 18%, rgba(255, 214, 130, 0.22) 0%, transparent 34%),
+    radial-gradient(circle at 20% 80%, rgba(77, 134, 240, 0.22) 0%, transparent 45%),
+    radial-gradient(circle at 80% 75%, rgba(212, 66, 55, 0.22) 0%, transparent 45%),
+    linear-gradient(180deg, #0d162c 0%, #17274b 54%, #24375a 74%, #1a2438 100%);
+  color: #fff;
+  padding: 18px 22px 22px;
+  box-shadow: 0 16px 40px rgba(14, 22, 42, 0.34);
+}
+
+.battle-stage-floor {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 74px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(8, 12, 24, 0.6) 100%);
+  border-top: 1px solid rgba(255, 220, 150, 0.18);
+  pointer-events: none;
+}
+
+.battle-topbar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.battle-fighters {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: end;
+  gap: 16px;
+  min-height: 180px;
+}
+
+.fighter-card {
+  background: rgba(15, 24, 46, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  padding: 14px 16px;
+  backdrop-filter: blur(8px);
+  position: relative;
+}
+
+.fighter-card.hit-shake {
+  animation: battleHitShake 0.42s ease;
+  border-color: #ff6b61;
+  box-shadow: 0 0 22px rgba(255, 107, 97, 0.5);
+}
+
+.fighter-card.attack-lunge {
+  animation: heroLunge 0.36s var(--ease-spring);
+}
+
+@keyframes battleHitShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-10px) rotate(-1deg); }
+  45% { transform: translateX(9px) rotate(1deg); }
+  70% { transform: translateX(-6px); }
+}
+
+@keyframes heroLunge {
+  0%, 100% { transform: translateX(0); }
+  40% { transform: translateX(18px) scale(1.03); }
+}
+
+.fighter-sprite-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 104px;
+  margin-bottom: 8px;
+  position: relative;
+}
+
+.fighter-sprite-svg {
+  width: 96px;
+  height: 96px;
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.45));
+  animation: floatIdle 2.8s ease-in-out infinite;
+}
+
+@keyframes floatIdle {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
+.dmg-popup {
+  position: absolute;
+  top: 2px;
+  right: 14px;
+  font-size: 22px;
+  font-weight: 900;
+  color: #ffe066;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.75);
+  animation: dmgFloat 0.9s ease forwards;
+  pointer-events: none;
+}
+
+.dmg-popup.enemy-hit { color: #ff7a70; }
+.dmg-popup.heal { color: #5ef2b3; }
+
+@keyframes dmgFloat {
+  0% { opacity: 0; transform: translateY(10px) scale(0.8); }
+  25% { opacity: 1; transform: translateY(-4px) scale(1.15); }
+  100% { opacity: 0; transform: translateY(-28px) scale(1); }
+}
+
+.hp-bar-track {
+  width: 100%;
+  height: 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.hp-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #27c27d, #19945d);
+  transition: width 0.35s var(--ease-spring);
+}
+
+.hp-bar-fill.boss { background: linear-gradient(90deg, #ff6b57, #d62d20); }
+.hp-bar-fill.mp   { background: linear-gradient(90deg, #56a0ff, #2f6ee5); height: 100%; }
+
+.battle-vs-center {
+  text-align: center;
+  padding-bottom: 34px;
+}
+
+.battle-vs-badge {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #f6c253, #d6651c);
+  color: #241200;
+  font-weight: 900;
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 22px rgba(246, 194, 83, 0.45);
+  border: 2px solid #fff3c7;
+}
+
+.skill-deck {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  background: linear-gradient(135deg, #f4f6fc 0%, #faf8f2 100%);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  align-items: center;
+}
+
+.skill-btn {
+  border: 1.5px solid #c3d2ec;
+  background: #fff;
+  color: var(--ink-primary);
+  padding: 7px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.15s var(--ease-spring);
+}
+
+.skill-btn:hover:not(:disabled) {
+  border-color: var(--accent-indigo);
+  background: var(--bg-indigo-tint);
+  transform: translateY(-1.5px);
+}
+
+.skill-btn.active-buff {
+  background: linear-gradient(135deg, #274885, #3b69bf);
+  border-color: #274885;
+  color: #fff;
+}
+
+.skill-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.quiz-opt.eliminated {
+  opacity: 0.28;
+  text-decoration: line-through;
+  background: #f5f3ee;
+  cursor: not-allowed;
+}
+
+/* ==================== 🛡️ CodeCombat 装备与言灵库 ==================== */
+.armory-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 13px;
+}
+
+.gear-card {
+  background: var(--bg-card);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.16s var(--ease-spring), box-shadow 0.16s ease;
+}
+
+.gear-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+.gear-card.equipped { border-color: var(--accent-green); background: linear-gradient(180deg, #f1fbf6 0%, #fff 100%); }
+.gear-card.rarity-legend { border-color: #e4af3c; background: linear-gradient(180deg, #fffaf0 0%, #fff 100%); }
+
+/* ==================== 💖 Galgame 冒险者营地视觉小说舞台 ==================== */
+.gal-stage {
+  position: relative;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 2px solid #59355a;
+  background:
+    radial-gradient(circle at 22% 24%, rgba(255, 193, 134, 0.34) 0%, transparent 44%),
+    radial-gradient(circle at 80% 20%, rgba(244, 146, 179, 0.25) 0%, transparent 42%),
+    linear-gradient(180deg, #2b1d3d 0%, #4b2b4f 44%, #6a3e4d 72%, #291a2e 100%);
+  min-height: 490px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-shadow: 0 18px 42px rgba(45, 22, 54, 0.3);
+}
+
+.gal-topbar {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 18px;
+  background: linear-gradient(180deg, rgba(20, 12, 30, 0.72) 0%, transparent 100%);
+  color: #fff;
+}
+
+.gal-scene-body {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 270px 1fr;
+  gap: 18px;
+  align-items: end;
+  padding: 8px 20px 20px;
+}
+
+.gal-portrait-card {
+  position: relative;
+  width: 100%;
+  max-width: 260px;
+  margin: 0 auto;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 2.5px solid rgba(255, 226, 179, 0.75);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+  background: #1f162c;
+}
+
+.gal-portrait-img {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  max-height: 350px;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+}
+
+.gal-mood-tag {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  background: rgba(20, 12, 30, 0.78);
+  color: #ffe3a8;
+  border: 1px solid rgba(255, 227, 168, 0.45);
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  backdrop-filter: blur(6px);
+}
+
+.gal-dialogue-box {
+  background: rgba(255, 251, 245, 0.95);
+  border: 2px solid rgba(235, 190, 152, 0.9);
+  border-radius: 18px;
+  padding: 18px 20px;
+  color: var(--ink-primary);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(10px);
+}
+
+.gal-nameplate {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: linear-gradient(135deg, #9d2f5d, #d15382);
+  color: #fff;
+  padding: 4px 14px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 900;
+  margin-bottom: 10px;
+  box-shadow: 0 4px 12px rgba(157, 47, 93, 0.3);
+}
+
+.gal-jp-line {
+  font-size: 17.5px;
+  font-weight: 800;
+  line-height: 1.75;
+  color: #172542;
+  margin: 0 0 8px;
+}
+
+.gal-cn-line {
+  font-size: 13.5px;
+  color: var(--ink-muted);
+  margin: 0 0 12px;
+  padding-left: 10px;
+  border-left: 3px solid #e0a6bc;
+}
+
+.gal-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.gal-choice-btn {
+  text-align: left;
+  border: 1.5px solid #e2c5d0;
+  background: #fff;
+  color: var(--ink-primary);
+  padding: 11px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  transition: all 0.16s var(--ease-spring);
+}
+
+.gal-choice-btn:hover:not(:disabled) {
+  border-color: #c24274;
+  background: #fff3f7;
+  transform: translateX(3px);
+}
+
+.gal-choice-btn.best { background: var(--bg-green-tint); border-color: var(--accent-green); color: #134e37; }
+.gal-choice-btn.miss { background: var(--bg-red-tint); border-color: var(--accent-red); color: var(--accent-red-dark); }
+.gal-choice-btn:disabled { cursor: not-allowed; opacity: 0.72; }
+.gal-choice-btn.best:disabled, .gal-choice-btn.miss:disabled { opacity: 1; }
+
+.affection-hearts {
+  font-size: 15px;
+  letter-spacing: 2px;
+  color: #ff7ba9;
+}
+
 /* ==================== 移动端适配 ==================== */
 @media (max-width: 860px) {
   .hero-grid,
   .grid-2,
   .vocab-grid,
   .quiz-mode-grid,
-  .form-row {
+  .form-row,
+  .map-stage-brief,
+  .gal-scene-body,
+  .armory-grid {
     grid-template-columns: 1fr;
   }
+  .battle-fighters {
+    grid-template-columns: 1fr;
+  }
+  .battle-vs-center { padding-bottom: 0; }
   .grid-3, .grid-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .world-map-frame { aspect-ratio: 4 / 3; }
+  .map-node-pin { width: 42px; height: 42px; font-size: 19px; }
+  .map-node-label { font-size: 10.5px; padding: 2px 7px; }
 }
 
 @media (max-width: 520px) {

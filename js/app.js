@@ -9,6 +9,22 @@
   var DATA = window.N2_DATA;
 
   // 默认持久化状态
+  function createDefaultRpgState() {
+    return {
+      heroName: "合格見習い騎士",
+      gems: 60,
+      ownedGear: ["wpn-wood-brush", "arm-linen-robe", "tome-basic-focus"],
+      equipped: { weapon: "wpn-wood-brush", armor: "arm-linen-robe", tome: "tome-basic-focus" },
+      stageStars: {},
+      stageClears: {},
+      gifts: { "gift-dango": 1 },
+      activeCompanion: "aria",
+      affection: { aria: 10, sakurai: 10 },
+      galDoneChoices: {},
+      galClearedChapters: {}
+    };
+  }
+
   function createDefaultState() {
     return {
       vocabStatus: {},        // id -> 'mastered' | 'shaky' | 'red'
@@ -23,19 +39,36 @@
       matchBestScore: 0,      // 60秒闪电消消乐最高分
       sniperBestStreak: 0,    // 助词神枪手最高连击
       mnemonicDone: {},       // 已记住的脑洞谐音卡
+      rpg: createDefaultRpgState(),
       ttsRate: 0.95,
       selectedDay: 14         // 默认定位 11/29 第14天（距考7天）
     };
   }
 
+  function ensureRpgState(st) {
+    var def = createDefaultRpgState();
+    st.rpg = Object.assign({}, def, st.rpg || {});
+    st.rpg.equipped = Object.assign({}, def.equipped, st.rpg.equipped || {});
+    st.rpg.affection = Object.assign({}, def.affection, st.rpg.affection || {});
+    st.rpg.gifts = Object.assign({}, st.rpg.gifts || {});
+    st.rpg.stageStars = st.rpg.stageStars || {};
+    st.rpg.stageClears = st.rpg.stageClears || {};
+    st.rpg.galDoneChoices = st.rpg.galDoneChoices || {};
+    st.rpg.galClearedChapters = st.rpg.galClearedChapters || {};
+    if (!Array.isArray(st.rpg.ownedGear) || !st.rpg.ownedGear.length) {
+      st.rpg.ownedGear = def.ownedGear.slice();
+    }
+    return st;
+  }
+
   function loadState() {
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return createDefaultState();
+      if (!raw) return ensureRpgState(createDefaultState());
       var parsed = JSON.parse(raw);
-      return Object.assign(createDefaultState(), parsed);
+      return ensureRpgState(Object.assign(createDefaultState(), parsed));
     } catch (e) {
-      return createDefaultState();
+      return ensureRpgState(createDefaultState());
     }
   }
 
@@ -52,7 +85,17 @@
 
   // 运行时 UI 状态（无需持久化）
   var ui = {
-    activeTab: "dashboard",
+    activeTab: "adventure",     // 默认首屏即进入 CodeCombat × 言葉遠征 N2 冒险 RPG 主页！
+    // RPG × Galgame 冒险引擎状态
+    rpgSubTab: "map",           // 'map' | 'battle' | 'armory' | 'camp'
+    rpgSelectedStageId: "stage-1",
+    rpgBattle: null,
+    galCompId: "aria",
+    galChapterId: null,
+    galStepIdx: 0,
+    galStepPicked: null,
+    galShowCn: true,
+    galLastGiftReply: null,
     // 词库 & 语法页状态
     studySubTab: "vocab",       // 'vocab' | 'grammar'
     vocabCat: "all",            // 'all' | 'personal' | 'sprint' | 'daily' | 'reading' | 'custom'
@@ -334,6 +377,10 @@
     stopMatchTimer();
     ui.activeTab = tab;
 
+    if (tab === "adventure" && subTarget) {
+      ui.rpgSubTab = subTarget;
+    }
+
     if (tab === "games" && subTarget) {
       ui.gameSubTab = subTarget;
     }
@@ -388,7 +435,10 @@
     var main = document.getElementById("app-main");
     if (!main) return;
 
-    if (ui.activeTab === "dashboard") {
+    if (ui.activeTab === "adventure") {
+      main.innerHTML = renderAdventure();
+      bindAdventureEvents();
+    } else if (ui.activeTab === "dashboard") {
       main.innerHTML = renderDashboard();
       bindDashboardEvents();
     } else if (ui.activeTab === "study") {
@@ -416,6 +466,1240 @@
       main.innerHTML = renderCustom();
       bindCustomEvents();
     }
+  }
+
+  // ============================================================================
+  // VIEW 0: CodeCombat × 言葉遠征 · N2 合格冒险 RPG & Galgame 营地引擎
+  // ============================================================================
+  function getGearById(id) {
+    return (DATA.RPG_GEAR || []).find(function (g) { return g.id === id; }) || null;
+  }
+
+  function getGiftById(id) {
+    return (DATA.RPG_GIFTS || []).find(function (g) { return g.id === id; }) || null;
+  }
+
+  function getStageById(id) {
+    return (DATA.RPG_STAGES || []).find(function (s) { return s.id === id; }) || (DATA.RPG_STAGES || [])[0];
+  }
+
+  function getCompanionById(id) {
+    return (DATA.RPG_COMPANIONS || []).find(function (c) { return c.id === id; }) || (DATA.RPG_COMPANIONS || [])[0];
+  }
+
+  function getCompanionPortrait(comp) {
+    if (!comp) return "";
+    if (comp.portrait) return comp.portrait;
+    return (DATA.RPG_SPRITES && DATA.RPG_SPRITES["portrait-" + comp.id]) || "";
+  }
+
+  function getAffectionLevel(aff) {
+    if (aff >= 120) return 5;
+    if (aff >= 75) return 4;
+    if (aff >= 45) return 3;
+    if (aff >= 25) return 2;
+    return 1;
+  }
+
+  function getHeroStats() {
+    ensureRpgState(state);
+    var rpg = state.rpg;
+    var lv = 1 + Math.floor((state.xp || 0) / 50);
+    var wpn = getGearById(rpg.equipped.weapon) || getGearById("wpn-wood-brush");
+    var arm = getGearById(rpg.equipped.armor) || getGearById("arm-linen-robe");
+    var tome = getGearById(rpg.equipped.tome) || getGearById("tome-basic-focus");
+    var comp = getCompanionById(rpg.activeCompanion || "aria");
+    var compAff = (rpg.affection && rpg.affection[comp.id]) || 0;
+    var compLv = getAffectionLevel(compAff);
+
+    var maxHp = 95 + (lv - 1) * 7 + (wpn ? wpn.hp : 0) + (arm ? arm.hp : 0) + (tome ? tome.hp : 0);
+    var maxMp = 45 + (lv - 1) * 4 + (wpn ? wpn.mp : 0) + (arm ? arm.mp : 0) + (tome ? tome.mp : 0);
+    var atk = 30 + (lv - 1) * 3 + (wpn ? wpn.atk : 0) + (arm ? arm.atk : 0) + (tome ? tome.atk : 0);
+    var def = 2 + Math.floor(lv / 2) + (wpn ? wpn.def : 0) + (arm ? arm.def : 0) + (tome ? tome.def : 0);
+    var crit = 10 + (wpn ? wpn.crit : 0) + (arm ? arm.crit : 0) + (tome ? tome.crit : 0);
+
+    var skills = { hint: false, eliminate: false, shield: false, ult: false };
+    [wpn, arm, tome].forEach(function (g) {
+      if (g && g.skillId && skills.hasOwnProperty(g.skillId)) skills[g.skillId] = true;
+    });
+    // 赤片短剑或基础言灵书均提供透视能力
+    if (rpg.ownedGear.indexOf("wpn-aka-dagger") !== -1) skills.hint = true;
+
+    return {
+      lv: lv, maxHp: maxHp, maxMp: maxMp, atk: atk, def: def, crit: Math.min(65, crit),
+      weapon: wpn, armor: arm, tome: tome, skills: skills,
+      companion: comp, compAff: compAff, compLv: compLv
+    };
+  }
+
+  function getTotalRpgStars() {
+    ensureRpgState(state);
+    var sum = 0;
+    (DATA.RPG_STAGES || []).forEach(function (s) {
+      sum += (state.rpg.stageStars[s.id] || 0);
+    });
+    return sum;
+  }
+
+  // 根据关卡动态组装真实 N2 题库战斗卡组
+  function buildStageBattleDeck(stage) {
+    var deck = [];
+    function pushQuiz(q) {
+      if (!q || !q.options || q.options.length < 3 || q.cat === "star") return;
+      deck.push({
+        sourceQuizId: q.id,
+        tag: q.tag || "N2 实战",
+        passage: q.passage || "",
+        audioText: q.audioText || "",
+        prompt: q.prompt,
+        options: q.options.slice(),
+        answer: q.answer,
+        explain: q.explain || "",
+        hint: "考点标签：" + (q.tag || "N2核心") + "（提示：先看接续词/句末动词与固定搭配！）"
+      });
+    }
+
+    if (stage.poolType === "stage1_vocab") {
+      DATA.QUIZZES.filter(function (q) { return q.cat === "vocab"; }).forEach(pushQuiz);
+      // 加入拼音转日语音读公式题
+      ((DATA.EXAM_HACKS && DATA.EXAM_HACKS.phoneticHacks && DATA.EXAM_HACKS.phoneticHacks.miniChecks) || []).forEach(function (mc, idx) {
+        deck.push({
+          sourceQuizId: null, tag: "汉字音读公式", prompt: mc.q,
+          options: mc.options.slice(), answer: mc.answer, explain: mc.explain,
+          hint: "回忆口诀：前鼻音(-n)→拨音ん，后鼻音(-ng)/双元音→长音，入声→く・つ・促音！"
+        });
+      });
+      // 动态抽取红宝书高频词生成词义实战题
+      var rbPool = shuffleCopy((DATA.REDBOOK_VOCAB || []).concat(DATA.VOCAB.slice(0, 30)));
+      for (var i = 0; i < Math.min(6, rbPool.length - 4); i++) {
+        var target = rbPool[i];
+        var wrongs = rbPool.filter(function (x) { return x.id !== target.id && x.meaning !== target.meaning; }).slice(0, 3);
+        var opts = shuffleCopy([target.meaning, wrongs[0].meaning, wrongs[1].meaning, wrongs[2].meaning]);
+        deck.push({
+          sourceQuizId: null,
+          tag: "红宝书核心词",
+          prompt: "红宝书速杀：单词「" + target.word + "（" + target.kana + "）」的准确中文意思是？",
+          options: opts,
+          answer: opts.indexOf(target.meaning),
+          explain: target.word + "（" + target.kana + "）＝ " + target.meaning + (target.collocation ? "｜搭配：" + target.collocation : ""),
+          hint: target.collocation ? "高频搭配提示：「" + target.collocation + "」" : "读音提示：" + target.kana
+        });
+      }
+    } else if (stage.poolType === "stage2_particles") {
+      (DATA.SNIPER_TARGETS || []).forEach(function (sn) {
+        deck.push({
+          sourceQuizId: null,
+          tag: "助词与固定搭配",
+          prompt: "断桥助词狙击：「" + sn.left + "（　）" + sn.right + "」括号中应填？",
+          options: sn.options.slice(),
+          answer: sn.answer,
+          explain: sn.note,
+          hint: "先看后半句动词「" + sn.right + "」，锁定它的固定支配助词！"
+        });
+      });
+      DATA.QUIZZES.filter(function (q) { return q.cat === "grammar"; }).forEach(pushQuiz);
+    } else if (stage.poolType === "stage3_bluebook") {
+      DATA.QUIZZES.filter(function (q) { return q.cat === "bluebook"; }).forEach(pushQuiz);
+    } else if (stage.poolType === "stage4_cram") {
+      // 优先抽取【西瓜日语邓老师】&【卡酷kaku】急救题 + 全部易混辨析卡迷你题 + 历史易混错题！
+      var cramQs = DATA.QUIZZES.filter(function (q) { return q.cat === "cram"; });
+      cramQs.forEach(pushQuiz);
+      (DATA.CONFUSABLES || []).forEach(function (cf) {
+        if (cf.miniQuiz) {
+          deck.push({
+            sourceQuizId: null,
+            tag: cf.badge || "易混辨析",
+            prompt: cf.miniQuiz.q,
+            options: cf.miniQuiz.options.slice(),
+            answer: cf.miniQuiz.answer,
+            explain: cf.miniQuiz.explain,
+            hint: cf.mantra || "注意比较选项的接续方式与情感褒贬色彩！"
+          });
+        }
+      });
+      DATA.QUIZZES.filter(function (q) { return q.cat === "history"; }).slice(0, 4).forEach(pushQuiz);
+    } else if (stage.poolType === "stage5_listening") {
+      DATA.QUIZZES.filter(function (q) { return q.cat === "listening"; }).forEach(pushQuiz);
+      var irPool = shuffleCopy(DATA.INSTANT_RESPONSES || []);
+      for (var k = 0; k < Math.min(4, irPool.length - 3); k++) {
+        var cur = irPool[k];
+        var others = irPool.filter(function (x) { return x.id !== cur.id; }).slice(0, 2);
+        var iOpts = shuffleCopy([cur.reply, others[0].reply, others[1].reply]);
+        deck.push({
+          sourceQuizId: null,
+          tag: "即時応答 · " + cur.tag,
+          audioText: cur.prompt,
+          prompt: "点击上方播放敌方语音，选择最自然的日语即时应答！",
+          options: iOpts,
+          answer: iOpts.indexOf(cur.reply),
+          explain: cur.note,
+          hint: "场景提示：「" + cur.tag + "」，注意敬语/口语语气与委婉信号！"
+        });
+      }
+    } else {
+      // 第 6 域终极魔王城：历史错题 + 西瓜/卡酷急救 + 蓝宝书 + 读解 + 听解全科混合！
+      DATA.QUIZZES.filter(function (q) {
+        return q.cat === "history" || q.cat === "cram" || q.cat === "bluebook" || q.cat === "reading" || q.cat === "listening";
+      }).forEach(pushQuiz);
+    }
+
+    var shuffled = shuffleCopy(deck);
+    // 保证至少有足够回合数（如不够循环补足）
+    var targetCount = Math.max(stage.rounds + 4, 10);
+    while (shuffled.length < targetCount && deck.length > 0) {
+      shuffled = shuffled.concat(shuffleCopy(deck));
+    }
+    return shuffled;
+  }
+
+  function startStageBattle(stageId) {
+    var stage = getStageById(stageId || ui.rpgSelectedStageId);
+    if (!stage) return;
+    var hs = getHeroStats();
+    var deck = buildStageBattleDeck(stage);
+
+    ui.rpgSelectedStageId = stage.id;
+    ui.rpgSubTab = "battle";
+    ui.rpgBattle = {
+      stageId: stage.id,
+      deck: deck,
+      qIdx: 0,
+      heroHp: hs.maxHp,
+      heroMaxHp: hs.maxHp,
+      heroMp: hs.maxMp,
+      heroMaxMp: hs.maxMp,
+      bossHp: stage.bossHp,
+      bossMaxHp: stage.bossHp,
+      combo: 0,
+      maxCombo: 0,
+      answeredCnt: 0,
+      correctCnt: 0,
+      turnAnswered: false,
+      pickedOpt: null,
+      eliminatedOpts: [],
+      hintRevealed: false,
+      scriptRevealed: false,
+      shieldOn: false,
+      ultOn: false,
+      critBuffOn: false,
+      lastEffect: null, // { side: 'boss'|'hero', text, cls, isHit }
+      log: "⚔️ 遭遇「" + stage.bossName + "」！答对 N2 言灵题即可发动强力斩击！",
+      finished: false,
+      won: false,
+      report: null
+    };
+    render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function finishStageBattle(won) {
+    var b = ui.rpgBattle;
+    var stage = getStageById(b.stageId);
+    var hs = getHeroStats();
+    b.finished = true;
+    b.won = won;
+
+    var acc = b.answeredCnt > 0 ? Math.round((b.correctCnt / b.answeredCnt) * 100) : 0;
+    var stars = 0;
+    var gemsGain = 0;
+    var xpGain = 0;
+    var newGear = null;
+    var newGift = null;
+
+    if (won) {
+      stars = 1;
+      if (acc >= 75) stars = 2;
+      if (acc >= 85 && b.heroHp >= Math.round(b.heroMaxHp * 0.5)) stars = 3;
+
+      var prevClears = state.rpg.stageClears[stage.id] || 0;
+      var isFirstClear = prevClears === 0;
+      state.rpg.stageClears[stage.id] = prevClears + 1;
+      if (stars > (state.rpg.stageStars[stage.id] || 0)) {
+        state.rpg.stageStars[stage.id] = stars;
+      }
+
+      var earBonus = state.rpg.equipped.armor === "arm-kotodama-earring" ? 1.15 : 1;
+      gemsGain = Math.round((isFirstClear ? stage.gemReward : Math.round(stage.gemReward * 0.45)) * earBonus);
+      state.rpg.gems = (state.rpg.gems || 0) + gemsGain;
+
+      // 首通直接掉落专属装备！
+      if (stage.lootGearId && state.rpg.ownedGear.indexOf(stage.lootGearId) === -1) {
+        state.rpg.ownedGear.push(stage.lootGearId);
+        newGear = getGearById(stage.lootGearId);
+      }
+      // 每次胜利掉落 1 份该区域羁绊礼物（鼓励去营地和修女/学姐互动！）
+      if (stage.lootGiftId) {
+        state.rpg.gifts[stage.lootGiftId] = (state.rpg.gifts[stage.lootGiftId] || 0) + 1;
+        newGift = getGiftById(stage.lootGiftId);
+      }
+
+      if (isFirstClear) {
+        xpGain = stage.firstClearXp;
+        awardXpOnce("rpg-clear-" + stage.id, xpGain, "🏆 首通「" + stage.region + "」！+" + xpGain + " XP");
+      } else {
+        xpGain = 12;
+        awardXp(12, "⚔️ 远征胜利！斩获 +" + gemsGain + " 💎 & +12 XP");
+      }
+      saveState();
+    } else {
+      // 战败鼓励保底 10 宝石（防挫败，鼓励复盘错题再战）
+      gemsGain = 10;
+      state.rpg.gems = (state.rpg.gems || 0) + gemsGain;
+      saveState();
+    }
+
+    b.report = {
+      won: won, stars: stars, acc: acc, gemsGain: gemsGain, xpGain: xpGain,
+      newGear: newGear, newGift: newGift, atk: hs.atk
+    };
+  }
+
+  function renderAdventure() {
+    ensureRpgState(state);
+    var rpg = state.rpg;
+    var hs = getHeroStats();
+    var totalStars = getTotalRpgStars();
+    var maxStars = (DATA.RPG_STAGES || []).length * 3;
+    var sub = ui.rpgSubTab || "map";
+
+    // 1. 顶部 CodeCombat × 言葉遠征 勇者属性 HUD
+    var hudHtml =
+      '<div class="rpg-hud">' +
+        '<div class="rpg-hero-id">' +
+          '<div class="rpg-hero-avatar">⚔️</div>' +
+          '<div>' +
+            '<div class="rpg-hero-name-row">' +
+              '<h2 class="rpg-hero-name">' + escapeHtml(rpg.heroName) + '</h2>' +
+              '<span class="rpg-lv-badge">Lv.' + hs.lv + '</span>' +
+              '<button type="button" class="btn btn-sm" id="btn-rpg-rename" style="background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.28);color:#fff;padding:2px 8px;font-size:11px;">✏️ 改名</button>' +
+            '</div>' +
+            '<div style="font-size:12.5px;color:rgba(255,255,255,0.82);margin-top:3px;">' +
+              '当前出战伙伴：<strong>' + escapeHtml(hs.companion.shortName) + '</strong> (好感 Lv.' + hs.compLv + ') ｜ 武器：' + escapeHtml(hs.weapon.icon + ' ' + hs.weapon.name) +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="rpg-hud-stats">' +
+          '<div class="rpg-stat-chip">❤️ HP ' + hs.maxHp + '</div>' +
+          '<div class="rpg-stat-chip">💧 专注 ' + hs.maxMp + '</div>' +
+          '<div class="rpg-stat-chip">⚔️ ATK ' + hs.atk + '</div>' +
+          '<div class="rpg-stat-chip">⭐ ' + totalStars + ' / ' + maxStars + '</div>' +
+          '<div class="rpg-stat-chip gems">💎 ' + (rpg.gems || 0) + ' 宝石</div>' +
+        '</div>' +
+      '</div>';
+
+    // 2. 游戏内 4 大子模式切换栏
+    var subNavHtml =
+      '<div class="rpg-subnav">' +
+        '<div class="rpg-subnav-tabs">' +
+          '<button type="button" class="rpg-tab-btn ' + (sub === "map" ? "active" : "") + '" data-rpg-sub="map">🗺️ 世界远征地图</button>' +
+          '<button type="button" class="rpg-tab-btn ' + (sub === "battle" ? "active" : "") + '" data-rpg-sub="battle">⚔️ 言灵对决战场</button>' +
+          '<button type="button" class="rpg-tab-btn ' + (sub === "armory" ? "active" : "") + '" data-rpg-sub="armory">🛡️ 勇者装备与言灵库</button>' +
+          '<button type="button" class="rpg-tab-btn gal-tab ' + (sub === "camp" ? "active" : "") + '" data-rpg-sub="camp">💖 营地伙伴 · Galgame</button>' +
+        '</div>' +
+        '<div class="toolbar-group">' +
+          '<button type="button" class="btn btn-sm js-jump" data-tab="exams" data-target="">📜 去考全真卷</button>' +
+          '<button type="button" class="btn btn-sm js-jump" data-tab="study" data-target="">📖 红蓝双书抽背</button>' +
+        '</div>' +
+      '</div>';
+
+    var bodyHtml = "";
+
+    // ==================== 子界面 A: CodeCombat 世界冒险地图 ====================
+    if (sub === "map") {
+      var stages = DATA.RPG_STAGES || [];
+      var selStage = getStageById(ui.rpgSelectedStageId);
+      var selStars = rpg.stageStars[selStage.id] || 0;
+      var selLootGear = getGearById(selStage.lootGearId);
+      var selLootGift = getGiftById(selStage.lootGiftId);
+
+      // SVG 连接路径（依次连接 6 个地标）
+      var pathLines = [];
+      for (var pi = 0; pi < stages.length - 1; pi++) {
+        var a = stages[pi];
+        var c = stages[pi + 1];
+        var clearedA = (rpg.stageClears[a.id] || 0) > 0;
+        pathLines.push(
+          '<line x1="' + a.x + '%" y1="' + a.y + '%" x2="' + c.x + '%" y2="' + c.y + '%" ' +
+          'stroke="' + (clearedA ? "#ffe074" : "rgba(255,255,255,0.68)") + '" stroke-width="4" stroke-dasharray="9 7" stroke-linecap="round" />'
+        );
+      }
+
+      var nodesHtml = stages.map(function (st) {
+        var stStars = rpg.stageStars[st.id] || 0;
+        var cleared = (rpg.stageClears[st.id] || 0) > 0;
+        var isSel = st.id === selStage.id;
+        var starsDisp = stStars > 0 ? ("★".repeat(stStars) + "☆".repeat(3 - stStars)) : "☆☆☆";
+        return (
+          '<button type="button" class="map-node ' + (cleared ? "cleared" : "") + ' ' + (st.isCastle ? "boss-castle" : "") + ' ' + (isSel ? "selected" : "") + '" ' +
+            'style="left:' + st.x + '%;top:' + st.y + '%;" data-stage-id="' + st.id + '" title="' + escapeHtml(st.region + " · " + st.title) + '">' +
+            '<span class="map-node-pin">' + st.icon + '</span>' +
+            '<span class="map-node-label">' + escapeHtml(st.region) + '</span>' +
+            '<span class="map-node-stars">' + starsDisp + '</span>' +
+          '</button>'
+        );
+      }).join("");
+
+      var comp = hs.companion;
+      var compPortrait = getCompanionPortrait(comp);
+
+      bodyHtml =
+        '<div class="world-map-frame">' +
+          '<img class="world-map-img" src="assets/world-map.jpg" alt="JLPT N2 京都奇幻远征世界地图" />' +
+          '<div class="world-map-vignette"></div>' +
+          '<svg class="world-map-paths" aria-hidden="true">' + pathLines.join("") + '</svg>' +
+          nodesHtml +
+        '</div>' +
+
+        '<div class="map-stage-brief">' +
+          '<div>' +
+            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">' +
+              '<span class="badge ' + (selStage.isCastle ? "badge-danger" : "badge-info") + '">' + escapeHtml(selStage.region) + '</span>' +
+              '<span class="badge badge-warn">Boss HP: ' + selStage.bossHp + ' ｜ 约 ' + selStage.rounds + ' 回合</span>' +
+              '<span class="badge badge-success">历史最高：' + (selStars ? "★".repeat(selStars) : "未通关") + '</span>' +
+            '</div>' +
+            '<h3 style="margin:4px 0;font-size:20px;font-weight:900;color:var(--ink-primary);">' + selStage.icon + ' ' + escapeHtml(selStage.title) + '</h3>' +
+            '<p class="section-desc" style="color:var(--ink-body);">' + escapeHtml(selStage.subtitle) + '</p>' +
+            '<div style="margin:10px 0;padding:9px 12px;border-radius:10px;background:var(--bg-indigo-tint);font-size:12.5px;font-weight:700;color:var(--ink-primary);">' +
+              '🎯 <strong>N2 考点直击：</strong>' + escapeHtml(selStage.n2Focus) +
+            '</div>' +
+            '<div class="toolbar-group mb-12">' +
+              '<span class="badge badge-warn">💎 首通 +' + selStage.gemReward + ' 宝石</span>' +
+              '<span class="badge badge-info">⚡ 首通 +' + selStage.firstClearXp + ' XP</span>' +
+              (selLootGear ? '<span class="badge badge-success">🎁 掉落神器：' + escapeHtml(selLootGear.icon + " " + selLootGear.name) + '</span>' : '') +
+              (selLootGift ? '<span class="badge badge-danger">💝 掉落礼物：' + escapeHtml(selLootGift.icon + " " + selLootGift.name) + '</span>' : '') +
+            '</div>' +
+            '<div style="display:flex;gap:10px;flex-wrap:wrap;">' +
+              '<button type="button" class="btn btn-danger" id="btn-play-stage" data-stage-id="' + selStage.id + '" style="font-size:15px;padding:11px 22px;">⚔️ 出征言灵对决 · 挑战「' + escapeHtml(selStage.bossName) + '」</button>' +
+              '<button type="button" class="btn" data-rpg-sub="armory">🛡️ 调整装备与魔法</button>' +
+            '</div>' +
+          '</div>' +
+
+          '<div style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;">' +
+            '<div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:linear-gradient(135deg,#172442,#283e6e);color:#fff;">' +
+              '<div style="width:74px;height:74px;flex-shrink:0;">' + (DATA.RPG_SPRITES[selStage.bossSprite] || "") + '</div>' +
+              '<div>' +
+                '<div style="font-size:11.5px;color:#ffd578;font-weight:800;">区域守关 Boss</div>' +
+                '<div style="font-size:16px;font-weight:900;">' + escapeHtml(selStage.bossName) + '</div>' +
+                '<div style="font-size:12px;opacity:.85;">攻击力 ' + selStage.bossAtk + ' ｜ 答错将发动反击并收录进错题本</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="map-quick-camp-card">' +
+              '<img class="camp-mini-portrait" src="' + escapeHtml(compPortrait) + '" alt="' + escapeHtml(comp.shortName) + '" />' +
+              '<div style="flex:1;min-width:0;">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">' +
+                  '<strong style="font-size:14px;color:#7a1f47;">' + escapeHtml(comp.shortName) + ' · 营地候命中</strong>' +
+                  '<span class="badge badge-danger">♥ 好感 ' + hs.compAff + '</span>' +
+                '</div>' +
+                '<p style="margin:4px 0 8px;font-size:12.5px;color:var(--ink-body);">「' + escapeHtml(comp.greetingJp) + '」</p>' +
+                '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+                  '<button type="button" class="btn btn-sm btn-danger" data-rpg-sub="camp">💖 进入 Galgame 营地 →</button>' +
+                  '<button type="button" class="tts-btn js-tts" data-text="' + escapeHtml(comp.greetingJp) + '">🔊 听语音</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
+
+    // ==================== 子界面 B: 言灵对决 RPG 战斗舞台 ====================
+    else if (sub === "battle") {
+      if (!ui.rpgBattle) {
+        startStageBattle(ui.rpgSelectedStageId);
+        return "";
+      }
+      var b = ui.rpgBattle;
+      var stage = getStageById(b.stageId);
+      var heroHpPct = Math.max(0, Math.round((b.heroHp / b.heroMaxHp) * 100));
+      var heroMpPct = Math.max(0, Math.round((b.heroMp / b.heroMaxMp) * 100));
+      var bossHpPct = Math.max(0, Math.round((b.bossHp / b.bossMaxHp) * 100));
+
+      var heroCardCls = (b.lastEffect && b.lastEffect.side === "hero" && b.lastEffect.isHit) ? "hit-shake"
+        : (b.lastEffect && b.lastEffect.side === "boss") ? "attack-lunge" : "";
+      var bossCardCls = (b.lastEffect && b.lastEffect.side === "boss" && b.lastEffect.isHit) ? "hit-shake" : "";
+
+      var stageArenaHtml =
+        '<div class="battle-arena-stage">' +
+          '<div class="battle-stage-floor"></div>' +
+          '<div class="battle-topbar">' +
+            '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">' +
+              '<span class="badge badge-warn">' + escapeHtml(stage.region) + '</span>' +
+              '<span class="badge badge-info">第 ' + (b.qIdx + 1) + ' 回合</span>' +
+              (b.combo >= 2 ? '<span class="combo-pill">🔥 COMBO x' + b.combo + '</span>' : '') +
+              (b.shieldOn ? '<span class="badge badge-info">🔮 时之泡护盾生效中</span>' : '') +
+              (b.ultOn ? '<span class="badge badge-danger">🔥 合格奥义 2.2x 充能</span>' : '') +
+              (b.critBuffOn ? '<span class="badge badge-warn">⚡ 学姐暴击 1.8x 充能</span>' : '') +
+            '</div>' +
+            '<button type="button" class="btn btn-sm" id="btn-battle-flee" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.28);">← 撤回世界地图</button>' +
+          '</div>' +
+
+          '<div class="battle-fighters">' +
+            // 左：勇者
+            '<div class="fighter-card ' + heroCardCls + '">' +
+              '<div class="fighter-sprite-wrap">' +
+                DATA.RPG_SPRITES.hero +
+                (b.lastEffect && b.lastEffect.side === "hero" ? '<div class="dmg-popup ' + b.lastEffect.cls + '">' + escapeHtml(b.lastEffect.text) + '</div>' : '') +
+              '</div>' +
+              '<div style="display:flex;justify-content:space-between;font-size:13px;font-weight:800;">' +
+                '<span>⚔️ ' + escapeHtml(rpg.heroName) + ' (Lv.' + hs.lv + ')</span>' +
+                '<span>HP ' + b.heroHp + '/' + b.heroMaxHp + '</span>' +
+              '</div>' +
+              '<div class="hp-bar-track"><div class="hp-bar-fill" style="width:' + heroHpPct + '%;"></div></div>' +
+              '<div style="display:flex;justify-content:space-between;font-size:11.5px;margin-top:6px;opacity:.9;">' +
+                '<span>💧 专注 MP ' + b.heroMp + '/' + b.heroMaxMp + '</span>' +
+                '<span>ATK ' + hs.atk + ' · CRIT ' + hs.crit + '%</span>' +
+              '</div>' +
+              '<div class="hp-bar-track" style="height:7px;"><div class="hp-bar-fill mp" style="width:' + heroMpPct + '%;"></div></div>' +
+            '</div>' +
+
+            // 中：VS
+            '<div class="battle-vs-center">' +
+              '<div class="battle-vs-badge">VS</div>' +
+              '<div style="font-size:11.5px;margin-top:6px;color:#ffe5a3;font-weight:800;">言灵对决</div>' +
+            '</div>' +
+
+            // 右：Boss
+            '<div class="fighter-card ' + bossCardCls + '">' +
+              '<div class="fighter-sprite-wrap">' +
+                (DATA.RPG_SPRITES[stage.bossSprite] || DATA.RPG_SPRITES["boss-slime"]) +
+                (b.lastEffect && b.lastEffect.side === "boss" ? '<div class="dmg-popup ' + b.lastEffect.cls + '">' + escapeHtml(b.lastEffect.text) + '</div>' : '') +
+              '</div>' +
+              '<div style="display:flex;justify-content:space-between;font-size:13px;font-weight:800;">' +
+                '<span>👹 ' + escapeHtml(stage.bossName) + '</span>' +
+                '<span>HP ' + b.bossHp + '/' + b.bossMaxHp + '</span>' +
+              '</div>' +
+              '<div class="hp-bar-track"><div class="hp-bar-fill boss" style="width:' + bossHpPct + '%;"></div></div>' +
+              '<div style="font-size:11.5px;margin-top:7px;color:#ffb4ad;">⚡ 敌方意图：答错即发动 ' + Math.max(6, stage.bossAtk - hs.def) + ' 点反击！</div>' +
+            '</div>' +
+          '</div>' +
+
+          '<div style="position:relative;z-index:2;margin-top:12px;padding:8px 12px;border-radius:10px;background:rgba(10,16,32,0.68);border:1px solid rgba(255,255,255,0.16);font-size:13px;font-weight:700;">' +
+            escapeHtml(b.log) +
+          '</div>' +
+        '</div>';
+
+      var lowerHtml = "";
+      if (b.finished && b.report) {
+        var rep = b.report;
+        lowerHtml =
+          '<div class="card" style="text-align:center;padding:28px 22px;border:2px solid ' + (rep.won ? "var(--accent-green)" : "var(--accent-red)") + ';">' +
+            '<span class="badge ' + (rep.won ? "badge-success" : "badge-danger") + '" style="font-size:13px;padding:4px 12px;">' + (rep.won ? "🏆 远征战报 · 讨伐成功！" : "💀 远征战报 · 体力耗尽暂退营地") + '</span>' +
+            (rep.won ? '<div style="font-size:34px;color:#e8a10c;margin:8px 0 2px;letter-spacing:4px;">' + "★".repeat(rep.stars) + "☆".repeat(3 - rep.stars) + '</div>' : '') +
+            '<h2 style="margin:6px 0;color:var(--ink-primary);">' + (rep.won ? "成功击败「" + escapeHtml(stage.bossName) + "」！" : "差一点就能斩杀「" + escapeHtml(stage.bossName) + "」！") + '</h2>' +
+            '<p class="section-desc">本场正确率：<strong>' + rep.acc + '%</strong>（' + b.correctCnt + '/' + b.answeredCnt + '）｜ 最高连击：<strong>🔥 x' + b.maxCombo + '</strong> ｜ 宝石收益：<strong>+' + rep.gemsGain + ' 💎</strong>' + (rep.xpGain ? ' ｜ 经验：<strong>+' + rep.xpGain + ' XP</strong>' : '') + '</p>' +
+            (rep.newGear || rep.newGift
+              ? '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:14px 0;">' +
+                  (rep.newGear ? '<span class="badge badge-success" style="font-size:13px;padding:6px 12px;">⚔️ 解锁新神器：' + escapeHtml(rep.newGear.icon + " " + rep.newGear.name) + '（快去装备库穿戴！）</span>' : '') +
+                  (rep.newGift ? '<span class="badge badge-danger" style="font-size:13px;padding:6px 12px;">🎁 获得羁绊礼物：' + escapeHtml(rep.newGift.icon + " " + rep.newGift.name) + ' ×1</span>' : '') +
+                '</div>'
+              : '') +
+            '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px;">' +
+              '<button type="button" class="btn btn-danger" data-rpg-sub="camp">💖 去营地送礼触发 Galgame 剧情 →</button>' +
+              '<button type="button" class="btn btn-primary" id="btn-battle-replay">↻ 再战「' + escapeHtml(stage.region) + '」</button>' +
+              '<button type="button" class="btn" data-rpg-sub="armory">🛡️ 去装备新神器</button>' +
+              '<button type="button" class="btn" data-rpg-sub="map">🗺️ 返回世界地图</button>' +
+            '</div>' +
+          '</div>';
+      } else {
+        var q = b.deck[b.qIdx % b.deck.length];
+        var canSkill = !b.turnAnswered;
+        var skillDeckHtml =
+          '<div class="skill-deck">' +
+            '<span style="font-size:12.5px;font-weight:900;color:var(--ink-primary);">🪄 勇者言灵技能（由装备解锁）：</span>' +
+            '<button type="button" class="skill-btn ' + (b.hintRevealed ? "active-buff" : "") + '" id="btn-sk-hint"' + (!canSkill || !hs.skills.hint || b.hintRevealed || b.heroMp < 10 ? " disabled" : "") + '>👁️ 赤シート透視 (10 MP)</button>' +
+            '<button type="button" class="skill-btn" id="btn-sk-elim"' + (!canSkill || !hs.skills.eliminate || b.eliminatedOpts.length > 0 || b.heroMp < 15 || q.options.length < 4 ? " disabled" : "") + ' title="需装备「二択斬」或「合格聖剣」">✂️ 排除斬 50/50 (15 MP)</button>' +
+            '<button type="button" class="skill-btn ' + (b.shieldOn ? "active-buff" : "") + '" id="btn-sk-shield"' + (!canSkill || !hs.skills.shield || b.shieldOn || b.heroMp < 15 ? " disabled" : "") + ' title="需装备「時之泡・停滞魔法書」">🔮 時之泡護盾 (15 MP)</button>' +
+            '<button type="button" class="skill-btn ' + (b.ultOn ? "active-buff" : "") + '" id="btn-sk-ult"' + (!canSkill || !hs.skills.ult || b.ultOn || b.heroMp < 25 ? " disabled" : "") + ' title="需装备「必勝合格奥義書」">🔥 合格奥義 2.2x (25 MP)</button>' +
+            '<button type="button" class="skill-btn" id="btn-sk-comp"' + (!canSkill || b.heroMp < 20 ? " disabled" : "") + '>' + escapeHtml(hs.companion.supportSkillName) + '</button>' +
+          '</div>';
+
+        var audioBox = q.audioText
+          ? '<div class="quiz-audio-panel">' +
+              '<div class="audio-controls">' +
+                '<button type="button" class="btn btn-sm btn-primary js-tts" data-text="' + escapeHtml(q.audioText) + '">🔊 播放敌方言灵日语语音</button>' +
+                '<button type="button" class="btn btn-sm" id="btn-battle-script">' + (b.scriptRevealed || b.turnAnswered ? "🙈 隐藏原文" : "👁️ 查看听力原文") + '</button>' +
+              '</div>' +
+              ((b.scriptRevealed || b.turnAnswered) ? '<div class="audio-script-box"><strong>🎧 语音原文：</strong>' + escapeHtml(q.audioText) + '</div>' : '') +
+            '</div>'
+          : "";
+
+        var optsHtml = q.options.map(function (opt, oi) {
+          var isElim = b.eliminatedOpts.indexOf(oi) !== -1;
+          var cls = isElim ? "eliminated" : "";
+          if (b.turnAnswered) {
+            if (oi === q.answer) cls = "correct";
+            else if (oi === b.pickedOpt) cls = "wrong";
+          }
+          return (
+            '<button type="button" class="quiz-opt js-battle-opt ' + cls + '" data-oi="' + oi + '"' + (b.turnAnswered || isElim ? " disabled" : "") + '>' +
+              '<span class="quiz-opt-letter">' + String.fromCharCode(65 + oi) + '</span>' +
+              '<span>' + escapeHtml(opt) + '</span>' +
+            '</button>'
+          );
+        }).join("");
+
+        lowerHtml =
+          '<div class="quiz-arena">' +
+            skillDeckHtml +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">' +
+              '<span class="badge badge-info">📌 ' + escapeHtml(q.tag) + '</span>' +
+              '<button type="button" class="tts-btn js-tts" data-text="' + escapeHtml(q.audioText || q.prompt.replace(/（　）/g, "、")) + '">🔊 朗读题目</button>' +
+            '</div>' +
+            (q.passage ? '<div class="quiz-passage">' + escapeHtml(q.passage) + '</div>' : '') +
+            audioBox +
+            (b.hintRevealed ? '<div class="mnemonic-hook mb-12">👁️ 赤シート透視线索：' + escapeHtml(q.hint) + '</div>' : '') +
+            '<h3 class="quiz-question-text">' + escapeHtml(q.prompt) + '</h3>' +
+            '<div class="quiz-options-list">' + optsHtml + '</div>' +
+            (b.turnAnswered
+              ? '<div class="quiz-feedback ' + (b.pickedOpt === q.answer ? "ok" : "err") + '">' +
+                  '<strong>' + (b.pickedOpt === q.answer ? "✅ 命中要害！言灵斩击生效！" : "❌ 招式落空！正确答案：" + String.fromCharCode(65 + q.answer) + ". " + escapeHtml(q.options[q.answer])) + '</strong>' +
+                  '<div style="margin-top:4px;">💡 ' + escapeHtml(q.explain) + '</div>' +
+                '</div>' +
+                '<div class="quiz-nav-foot">' +
+                  '<span class="section-desc" style="margin:0;">选项已锁定，点击右侧进入下一回合</span>' +
+                  '<button type="button" class="btn btn-primary" id="btn-battle-next">下一回合 →</button>' +
+                '</div>'
+              : '') +
+          '</div>';
+      }
+
+      bodyHtml = stageArenaHtml + lowerHtml;
+    }
+
+    // ==================== 子界面 C: CodeCombat 勇者装备与言灵库 ====================
+    else if (sub === "armory") {
+      var slotsMeta = [
+        { key: "weapon", label: "⚔️ 武器栏（提升 ATK/暴击 & 解锁排除斩）" },
+        { key: "armor", label: "🛡️ 防具与饰品栏（提升 HP/减伤/MP）" },
+        { key: "tome", label: "🔮 言灵魔法书（解锁时之泡护盾 / 合格奥义）" }
+      ];
+
+      var slotBlocks = slotsMeta.map(function (sm) {
+        var items = (DATA.RPG_GEAR || []).filter(function (g) { return g.slot === sm.key; });
+        var cards = items.map(function (g) {
+          var owned = rpg.ownedGear.indexOf(g.id) !== -1;
+          var equipped = rpg.equipped[sm.key] === g.id;
+          var rarityBadge = g.rarity === "legend" ? '<span class="badge badge-warn">★ 传说</span>'
+            : g.rarity === "epic" ? '<span class="badge badge-danger">◆ 史诗</span>'
+            : g.rarity === "rare" ? '<span class="badge badge-info">● 稀有</span>'
+            : '<span class="badge badge-neutral">基础</span>';
+          var statTags = [];
+          if (g.atk) statTags.push("ATK +" + g.atk);
+          if (g.hp) statTags.push("HP +" + g.hp);
+          if (g.mp) statTags.push("MP +" + g.mp);
+          if (g.def) statTags.push("DEF +" + g.def);
+          if (g.crit) statTags.push("暴击 +" + g.crit + "%");
+
+          var actionBtn = equipped
+            ? '<button type="button" class="btn btn-sm btn-success" disabled>✓ 已装备</button>'
+            : owned
+            ? '<button type="button" class="btn btn-sm btn-primary js-gear-equip" data-gid="' + g.id + '">装备此件</button>'
+            : '<button type="button" class="btn btn-sm btn-danger js-gear-buy" data-gid="' + g.id + '"' + ((rpg.gems || 0) < g.price ? " disabled" : "") + '>💎 ' + g.price + ' 宝石购买</button>';
+
+          return (
+            '<div class="gear-card ' + (equipped ? "equipped" : "") + ' ' + (g.rarity === "legend" ? "rarity-legend" : "") + '">' +
+              '<div>' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">' +
+                  '<span style="font-size:24px;">' + g.icon + '</span>' +
+                  rarityBadge +
+                '</div>' +
+                '<h4 style="margin:0 0 4px;font-size:15.5px;color:var(--ink-primary);">' + escapeHtml(g.name) + '</h4>' +
+                '<div class="badge badge-info mb-12">' + escapeHtml(g.skillName) + '</div>' +
+                '<p class="section-desc" style="color:var(--ink-body);font-size:12.5px;">' + escapeHtml(g.desc) + '</p>' +
+              '</div>' +
+              '<div>' +
+                (statTags.length ? '<div style="font-size:12px;font-weight:800;color:var(--accent-indigo);margin-bottom:8px;">' + statTags.join(" · ") + '</div>' : '') +
+                '<div style="display:flex;justify-content:flex-end;">' + actionBtn + '</div>' +
+              '</div>' +
+            '</div>'
+          );
+        }).join("");
+
+        return (
+          '<div class="card">' +
+            '<h3 style="margin:0 0 12px;color:var(--ink-primary);font-size:16.5px;">' + sm.label + '</h3>' +
+            '<div class="armory-grid">' + cards + '</div>' +
+          '</div>'
+        );
+      }).join("");
+
+      var giftShopHtml = (DATA.RPG_GIFTS || []).map(function (gf) {
+        var cnt = (rpg.gifts && rpg.gifts[gf.id]) || 0;
+        return (
+          '<div class="gear-card">' +
+            '<div>' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;">' +
+                '<span style="font-size:24px;">' + gf.icon + '</span>' +
+                '<span class="badge badge-neutral">背包持有 ×' + cnt + '</span>' +
+              '</div>' +
+              '<h4 style="margin:4px 0;font-size:15px;color:var(--ink-primary);">' + escapeHtml(gf.name) + '</h4>' +
+              '<p class="section-desc" style="font-size:12.5px;">' + escapeHtml(gf.desc) + '</p>' +
+            '</div>' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">' +
+              '<span class="badge badge-danger">♥ +' + gf.baseAff + ' 好感</span>' +
+              '<button type="button" class="btn btn-sm btn-primary js-gift-buy" data-gift-id="' + gf.id + '"' + ((rpg.gems || 0) < gf.price ? " disabled" : "") + '>💎 ' + gf.price + ' 购买</button>' +
+            '</div>' +
+          '</div>'
+        );
+      }).join("");
+
+      bodyHtml =
+        '<div class="conf-mantra" style="margin:0;">🛡️ CodeCombat 装备哲学：每一件武器与言灵书都能直接赋予你在战斗中可主动释放的 N2 破题技能！打通关卡可直接白嫖掉落，也能用宝石提前解锁！</div>' +
+        slotBlocks +
+        '<div class="card">' +
+          '<div class="section-header" style="margin-bottom:10px;">' +
+            '<div><h3 style="margin:0;color:var(--ink-primary);">🎁 羁绊礼物商店（送给营地修女 / 学姐解锁剧情与强化援护！）</h3></div>' +
+            '<button type="button" class="btn btn-sm btn-danger" data-rpg-sub="camp">💖 去营地送礼 →</button>' +
+          '</div>' +
+          '<div class="armory-grid">' + giftShopHtml + '</div>' +
+        '</div>';
+    }
+
+    // ==================== 子界面 D: 💖 Galgame 营地伙伴剧情与好感度 ====================
+    else {
+      var comp = getCompanionById(ui.galCompId || rpg.activeCompanion || "aria");
+      var compAff = (rpg.affection && rpg.affection[comp.id]) || 0;
+      var compLv = getAffectionLevel(compAff);
+      var hearts = "♥".repeat(compLv) + "♡".repeat(5 - compLv);
+      var isBattlePartner = rpg.activeCompanion === comp.id;
+      var compPortrait = getCompanionPortrait(comp);
+
+      var compSwitchBtns = (DATA.RPG_COMPANIONS || []).map(function (c) {
+        var cAff = (rpg.affection && rpg.affection[c.id]) || 0;
+        return '<button type="button" class="btn btn-sm ' + (c.id === comp.id ? "btn-danger" : "") + ' js-gal-comp" data-cid="' + c.id + '">' + escapeHtml(c.shortName) + ' (♥ ' + cAff + ')</button>';
+      }).join("");
+
+      var dialogueBoxHtml = "";
+      var moodText = "😊 营地守候中";
+
+      if (ui.galChapterId) {
+        var ch = comp.chapters.find(function (x) { return x.id === ui.galChapterId; });
+        if (ch && ch.steps[ui.galStepIdx]) {
+          var step = ch.steps[ui.galStepIdx];
+          var picked = ui.galStepPicked;
+          var hasPicked = picked !== null;
+          var chosenObj = hasPicked ? step.choices[picked] : null;
+          moodText = hasPicked ? chosenObj.replyMood : step.mood;
+          var curJp = hasPicked ? chosenObj.replyJp : step.jp;
+          var curCn = hasPicked ? chosenObj.replyCn : step.cn;
+
+          dialogueBoxHtml =
+            '<div class="gal-dialogue-box">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                '<span class="gal-nameplate" style="background:' + comp.themeColor + ';">' + escapeHtml(comp.name) + ' · ' + escapeHtml(ch.title) + ' (' + (ui.galStepIdx + 1) + '/' + ch.steps.length + ')</span>' +
+                '<div style="display:flex;gap:6px;">' +
+                  '<button type="button" class="tts-btn js-tts" data-text="' + escapeHtml(curJp) + '">🔊 听日语语音</button>' +
+                  '<button type="button" class="btn btn-sm" id="btn-gal-cn">' + (ui.galShowCn ? "🙈 关中字盲听" : "👁️ 开中文字幕") + '</button>' +
+                  '<button type="button" class="btn btn-sm" id="btn-gal-exit-ch">← 返回营地</button>' +
+                '</div>' +
+              '</div>' +
+              '<p class="gal-jp-line">「' + escapeHtml(curJp) + '」</p>' +
+              (ui.galShowCn ? '<p class="gal-cn-line">' + escapeHtml(curCn) + '</p>' : '') +
+              '<div class="gal-choices">' +
+                step.choices.map(function (opt, ci) {
+                  var cls = "";
+                  if (hasPicked) {
+                    if (opt.best) cls = "best";
+                    else if (ci === picked) cls = "miss";
+                  }
+                  return (
+                    '<button type="button" class="gal-choice-btn js-gal-choice ' + cls + '" data-ci="' + ci + '"' + (hasPicked ? " disabled" : "") + '>' +
+                      '<div>' +
+                        '<div>' + String.fromCharCode(65 + ci) + '. ' + escapeHtml(opt.jp) + '</div>' +
+                        (ui.galShowCn ? '<div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">' + escapeHtml(opt.cn) + '</div>' : '') +
+                      '</div>' +
+                      (hasPicked ? '<span class="badge ' + (opt.best ? "badge-success" : "badge-neutral") + '">' + (opt.best ? "💖 最佳回应" : (ci === picked ? "已选" : "")) + '</span>' : '<span style="font-size:12px;color:#c24274;">选择 →</span>') +
+                    '</button>'
+                  );
+                }).join("") +
+              '</div>' +
+              (hasPicked
+                ? '<div class="quiz-feedback ' + (chosenObj.best ? "ok" : "err") + '" style="margin-top:12px;">' +
+                    '<strong>💡 N2 对话要点：</strong>' + escapeHtml(chosenObj.note) +
+                  '</div>' +
+                  '<div style="display:flex;justify-content:flex-end;margin-top:12px;">' +
+                    '<button type="button" class="btn btn-danger" id="btn-gal-next">' + (ui.galStepIdx < ch.steps.length - 1 ? "继续剧情对话 →" : "✨ 完成本章剧情 · 领取羁绊奖励 →") + '</button>' +
+                  '</div>'
+                : '') +
+            '</div>';
+        }
+      }
+
+      if (!dialogueBoxHtml) {
+        var showJp = ui.galLastGiftReply ? ui.galLastGiftReply.jp : comp.greetingJp;
+        var showCn = ui.galLastGiftReply ? ui.galLastGiftReply.cn : comp.greetingCn;
+        if (ui.galLastGiftReply) moodText = "💗 收到礼物超开心！";
+
+        var chaptersHtml = comp.chapters.map(function (ch) {
+          var unlocked = compAff >= ch.reqAff;
+          var cleared = !!rpg.galClearedChapters[ch.id];
+          return (
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid #ead4dd;border-radius:11px;background:' + (unlocked ? "#fff" : "#f7f3f5") + ';">' +
+              '<div>' +
+                '<span class="badge ' + (cleared ? "badge-success" : unlocked ? "badge-danger" : "badge-neutral") + '">' + (cleared ? "✓ 已通关" : escapeHtml(ch.badge)) + '</span> ' +
+                '<strong style="font-size:14px;color:var(--ink-primary);">' + escapeHtml(ch.title) + '</strong>' +
+              '</div>' +
+              '<button type="button" class="btn btn-sm ' + (unlocked ? "btn-danger" : "") + ' js-gal-start-ch" data-chid="' + ch.id + '"' + (unlocked ? "" : " disabled") + '>' + (unlocked ? (cleared ? "↻ 重温剧情" : "▶ 开启剧情互动") : "🔒 需好感 " + ch.reqAff) + '</button>' +
+            '</div>'
+          );
+        }).join("");
+
+        var ownedGifts = (DATA.RPG_GIFTS || []).filter(function (gf) { return (rpg.gifts[gf.id] || 0) > 0; });
+        var giftsBarHtml = ownedGifts.length
+          ? ownedGifts.map(function (gf) {
+              var isFav = gf.favBy === comp.id || gf.favBy === "both";
+              return '<button type="button" class="btn btn-sm js-gal-give-gift" data-gift-id="' + gf.id + '">' + gf.icon + ' ' + escapeHtml(gf.name) + ' ×' + rpg.gifts[gf.id] + (isFav ? ' 💖最爱' : '') + '</button>';
+            }).join("")
+          : '<span class="section-desc" style="margin:0;">背包暂无礼物，去打一局远征 Boss 就能白嫖掉落，或在装备库用宝石购买！</span>';
+
+        dialogueBoxHtml =
+          '<div class="gal-dialogue-box">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+              '<span class="gal-nameplate" style="background:' + comp.themeColor + ';">' + escapeHtml(comp.name) + '</span>' +
+              '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+                '<button type="button" class="tts-btn js-tts" data-text="' + escapeHtml(showJp) + '">🔊 听她说日语</button>' +
+                '<button type="button" class="btn btn-sm ' + (isBattlePartner ? "btn-success" : "btn-primary") + '" id="btn-gal-set-partner"' + (isBattlePartner ? " disabled" : "") + '>' + (isBattlePartner ? "✓ 当前出战伙伴" : "⚔️ 设为出战援护") + '</button>' +
+              '</div>' +
+            '</div>' +
+            '<p class="gal-jp-line">「' + escapeHtml(showJp) + '」</p>' +
+            (ui.galShowCn ? '<p class="gal-cn-line">' + escapeHtml(showCn) + '</p>' : '') +
+            '<div style="font-size:12.5px;padding:8px 11px;border-radius:10px;background:#fef2f6;color:#7a1f47;font-weight:700;margin-bottom:12px;">' +
+              '🪄 <strong>战斗羁绊技能：</strong>' + escapeHtml(comp.supportSkillName) + ' — ' + escapeHtml(comp.supportSkillDesc) +
+            '</div>' +
+            '<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">' + chaptersHtml + '</div>' +
+            '<div style="padding-top:10px;border-top:1px dashed #e6cfd8;">' +
+              '<div style="font-size:12.5px;font-weight:800;color:var(--ink-primary);margin-bottom:7px;">🎁 赠送羁绊礼物（提升好感度解锁新剧情 &amp; 强化战斗技能）：</div>' +
+              '<div class="toolbar-group">' + giftsBarHtml + '</div>' +
+            '</div>' +
+          '</div>';
+      }
+
+      bodyHtml =
+        '<div class="gal-stage">' +
+          '<div class="gal-topbar">' +
+            '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
+              '<strong>🏕️ 冒险者营地 · Galgame 羁绊伴学</strong>' +
+              '<span class="affection-hearts" title="好感度等级">' + hearts + '</span>' +
+              '<span class="badge badge-warn">好感 Lv.' + compLv + '（' + compAff + ' 点）</span>' +
+            '</div>' +
+            '<div style="display:flex;gap:7px;flex-wrap:wrap;">' + compSwitchBtns + '</div>' +
+          '</div>' +
+          '<div class="gal-scene-body">' +
+            '<div class="gal-portrait-card">' +
+              '<img class="gal-portrait-img" src="' + escapeHtml(compPortrait) + '" alt="' + escapeHtml(comp.name) + '" />' +
+              '<span class="gal-mood-tag">' + escapeHtml(moodText) + '</span>' +
+            '</div>' +
+            dialogueBoxHtml +
+          '</div>' +
+        '</div>';
+    }
+
+    return '<div class="rpg-shell">' + hudHtml + subNavHtml + bodyHtml + '</div>';
+  }
+
+  function bindAdventureEvents() {
+    // 顶部改名 & 内部子标签切换
+    var renameBtn = document.getElementById("btn-rpg-rename");
+    if (renameBtn) {
+      renameBtn.addEventListener("click", function () {
+        var nextName = window.prompt("输入你的 N2 冒险者昵称（支持日语/中文）：", state.rpg.heroName);
+        if (nextName && nextName.trim()) {
+          state.rpg.heroName = nextName.trim().slice(0, 16);
+          saveState();
+          showToast("⚔️ 冒险者名号已更新为「" + state.rpg.heroName + "」！");
+          render();
+        }
+      });
+    }
+
+    document.querySelectorAll("[data-rpg-sub]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var target = btn.getAttribute("data-rpg-sub");
+        if (target === "battle" && !ui.rpgBattle) {
+          startStageBattle(ui.rpgSelectedStageId);
+          return;
+        }
+        ui.rpgSubTab = target;
+        ui.galLastGiftReply = null;
+        render();
+      });
+    });
+
+    document.querySelectorAll(".js-jump").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        switchTab(btn.getAttribute("data-tab"), btn.getAttribute("data-target"));
+      });
+    });
+
+    document.querySelectorAll(".js-tts").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        speakJa(btn.getAttribute("data-text"), state.ttsRate);
+      });
+    });
+
+    // -------- 地图节点与开战 --------
+    document.querySelectorAll(".map-node").forEach(function (node) {
+      node.addEventListener("click", function () {
+        ui.rpgSelectedStageId = node.getAttribute("data-stage-id");
+        render();
+      });
+    });
+
+    var playStageBtn = document.getElementById("btn-play-stage");
+    if (playStageBtn) {
+      playStageBtn.addEventListener("click", function () {
+        startStageBattle(playStageBtn.getAttribute("data-stage-id"));
+      });
+    }
+
+    // -------- 战斗阶段事件 --------
+    var fleeBtn = document.getElementById("btn-battle-flee");
+    if (fleeBtn) {
+      fleeBtn.addEventListener("click", function () {
+        ui.rpgBattle = null;
+        ui.rpgSubTab = "map";
+        render();
+      });
+    }
+
+    var replayBtn = document.getElementById("btn-battle-replay");
+    if (replayBtn && ui.rpgBattle) {
+      replayBtn.addEventListener("click", function () {
+        startStageBattle(ui.rpgBattle.stageId);
+      });
+    }
+
+    if (ui.rpgSubTab === "battle" && ui.rpgBattle && !ui.rpgBattle.finished) {
+      var b = ui.rpgBattle;
+      var hs = getHeroStats();
+      var stage = getStageById(b.stageId);
+      var curQ = b.deck[b.qIdx % b.deck.length];
+
+      var skHint = document.getElementById("btn-sk-hint");
+      if (skHint) {
+        skHint.addEventListener("click", function () {
+          if (b.turnAnswered || b.hintRevealed || b.heroMp < 10) return;
+          b.heroMp -= 10;
+          b.hintRevealed = true;
+          b.log = "👁️ 发动「赤シート透視」！已揭晓本题考点线索！";
+          render();
+        });
+      }
+
+      var skElim = document.getElementById("btn-sk-elim");
+      if (skElim) {
+        skElim.addEventListener("click", function () {
+          if (b.turnAnswered || b.eliminatedOpts.length > 0 || b.heroMp < 15) return;
+          b.heroMp -= 15;
+          var wrongIndices = [];
+          curQ.options.forEach(function (_, idx) { if (idx !== curQ.answer) wrongIndices.push(idx); });
+          b.eliminatedOpts = shuffleCopy(wrongIndices).slice(0, 2);
+          b.log = "✂️ 发动 CodeCombat 武器技「排除斬」！斩掉了 2 个错误干扰项！";
+          render();
+        });
+      }
+
+      var skShield = document.getElementById("btn-sk-shield");
+      if (skShield) {
+        skShield.addEventListener("click", function () {
+          if (b.turnAnswered || b.shieldOn || b.heroMp < 15) return;
+          b.heroMp -= 15;
+          b.shieldOn = true;
+          b.log = "🔮 咏唱「時之泡護盾」！本回合即使答错也能 100% 免疫反击并保住连击！";
+          render();
+        });
+      }
+
+      var skUlt = document.getElementById("btn-sk-ult");
+      if (skUlt) {
+        skUlt.addEventListener("click", function () {
+          if (b.turnAnswered || b.ultOn || b.heroMp < 25) return;
+          b.heroMp -= 25;
+          b.ultOn = true;
+          b.log = "🔥 蓄力「必勝合格奥義」！本回合答对将造成 2.2 倍毁灭斩击并回复 HP！";
+          render();
+        });
+      }
+
+      var skComp = document.getElementById("btn-sk-comp");
+      if (skComp) {
+        skComp.addEventListener("click", function () {
+          if (b.turnAnswered || b.heroMp < 20) return;
+          b.heroMp -= 20;
+          if (hs.companion.id === "aria") {
+            var healAmt = 30 + hs.compLv * 6;
+            var holyDmg = 22 + hs.compLv * 6;
+            b.heroHp = Math.min(b.heroMaxHp, b.heroHp + healAmt);
+            b.bossHp = Math.max(0, b.bossHp - holyDmg);
+            b.lastEffect = { side: "boss", text: "-" + holyDmg + " ✨聖光", cls: "", isHit: true };
+            b.log = "💖 修女艾莉亚发动「聖女の祈り」！为你回复 +" + healAmt + " HP 并造成 " + holyDmg + " 点神圣伤害！";
+            speakJa("どうか、あなたに合格の祝福がありますように！");
+            if (b.bossHp <= 0) finishStageBattle(true);
+          } else {
+            var wIdxs = [];
+            curQ.options.forEach(function (_, idx) {
+              if (idx !== curQ.answer && b.eliminatedOpts.indexOf(idx) === -1) wIdxs.push(idx);
+            });
+            if (wIdxs.length) b.eliminatedOpts.push(shuffleCopy(wIdxs)[0]);
+            b.critBuffOn = true;
+            b.log = "⚡ 樱井学姐发动「赤シート一閃」！斩除 1 个错项并赋予本回合 1.8x 暴击加成！";
+            speakJa("よし、ここは私が援護するよ！一撃で決めちゃえ！");
+          }
+          render();
+        });
+      }
+
+      var scrBtn = document.getElementById("btn-battle-script");
+      if (scrBtn) {
+        scrBtn.addEventListener("click", function () {
+          b.scriptRevealed = !b.scriptRevealed;
+          render();
+        });
+      }
+
+      // 核心作答（严格单次锁定，绝不可改选刷分！）
+      document.querySelectorAll(".js-battle-opt").forEach(function (optBtn) {
+        optBtn.addEventListener("click", function () {
+          if (b.turnAnswered) return;
+          var oi = Number(optBtn.getAttribute("data-oi"));
+          if (b.eliminatedOpts.indexOf(oi) !== -1) return;
+
+          b.turnAnswered = true;
+          b.pickedOpt = oi;
+          b.answeredCnt++;
+
+          var ok = oi === curQ.answer;
+          if (ok) {
+            b.correctCnt++;
+            b.combo++;
+            if (b.combo > b.maxCombo) b.maxCombo = b.combo;
+            var isCrit = b.critBuffOn || (Math.random() * 100 < hs.crit);
+            var dmg = hs.atk + Math.min(18, b.combo * 4);
+            if (isCrit) dmg = Math.round(dmg * (b.critBuffOn ? 1.8 : 1.45));
+            if (b.ultOn) {
+              dmg = Math.round(dmg * 2.2);
+              b.heroHp = Math.min(b.heroMaxHp, b.heroHp + 18);
+            }
+            if (state.rpg.equipped.weapon === "wpn-excalibur") {
+              dmg = Math.round(dmg * 1.18);
+            }
+            b.bossHp = Math.max(0, b.bossHp - dmg);
+            b.heroMp = Math.min(b.heroMaxMp, b.heroMp + 8);
+            b.ultOn = false;
+            b.critBuffOn = false;
+            b.shieldOn = false;
+            b.lastEffect = { side: "boss", text: "-" + dmg + (isCrit ? " CRIT!" : ""), cls: "", isHit: true };
+            b.log = "⚔️ 言灵命中！「" + stage.bossName + "」受到 " + dmg + " 点伤害" + (isCrit ? "（暴击！）" : "") + "，专注 MP +8！";
+            if (curQ.sourceQuizId) {
+              state.quizHistory[curQ.sourceQuizId] = state.quizHistory[curQ.sourceQuizId] || { correct: 0, wrong: 0, lastAt: Date.now() };
+              state.quizHistory[curQ.sourceQuizId].correct++;
+              saveState();
+            }
+            if (b.bossHp <= 0) {
+              finishStageBattle(true);
+            }
+          } else {
+            b.ultOn = false;
+            b.critBuffOn = false;
+            if (b.shieldOn) {
+              b.shieldOn = false;
+              b.lastEffect = { side: "hero", text: "🛡️ 免疫反击!", cls: "heal", isHit: false };
+              b.log = "🔮「時之泡護盾」触发！完美抵挡 Boss 反击并保住了你的连击！";
+            } else {
+              b.combo = 0;
+              var enemyDmg = Math.max(6, stage.bossAtk - hs.def);
+              b.heroHp = Math.max(0, b.heroHp - enemyDmg);
+              b.lastEffect = { side: "hero", text: "-" + enemyDmg + " HP", cls: "enemy-hit", isHit: true };
+              b.log = "💥 答错触发「" + stage.bossName + "」反击！受到 " + enemyDmg + " 点伤害！";
+            }
+            // 若为题库原题，自动加入错题红黑榜
+            if (curQ.sourceQuizId && state.wrongIds.indexOf(curQ.sourceQuizId) === -1) {
+              state.wrongIds.unshift(curQ.sourceQuizId);
+              saveState();
+              showToast("错题已同步记入「错题红黑榜」");
+            }
+            if (b.heroHp <= 0) {
+              finishStageBattle(false);
+            }
+          }
+          render();
+        });
+      });
+
+      var nextTurnBtn = document.getElementById("btn-battle-next");
+      if (nextTurnBtn) {
+        nextTurnBtn.addEventListener("click", function () {
+          b.qIdx++;
+          b.turnAnswered = false;
+          b.pickedOpt = null;
+          b.eliminatedOpts = [];
+          b.hintRevealed = false;
+          b.scriptRevealed = false;
+          b.lastEffect = null;
+          render();
+        });
+      }
+    }
+
+    // -------- 装备库购买与穿戴 --------
+    document.querySelectorAll(".js-gear-buy").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var g = getGearById(btn.getAttribute("data-gid"));
+        if (!g || (state.rpg.gems || 0) < g.price) return;
+        state.rpg.gems -= g.price;
+        if (state.rpg.ownedGear.indexOf(g.id) === -1) state.rpg.ownedGear.push(g.id);
+        state.rpg.equipped[g.slot] = g.id;
+        saveState();
+        showToast("⚔️ 购买并装备了「" + g.name + "」！");
+        render();
+      });
+    });
+
+    document.querySelectorAll(".js-gear-equip").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var g = getGearById(btn.getAttribute("data-gid"));
+        if (!g) return;
+        state.rpg.equipped[g.slot] = g.id;
+        saveState();
+        showToast("🛡️ 已切换装备「" + g.name + "」！");
+        render();
+      });
+    });
+
+    document.querySelectorAll(".js-gift-buy").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var gf = getGiftById(btn.getAttribute("data-gift-id"));
+        if (!gf || (state.rpg.gems || 0) < gf.price) return;
+        state.rpg.gems -= gf.price;
+        state.rpg.gifts[gf.id] = (state.rpg.gifts[gf.id] || 0) + 1;
+        saveState();
+        showToast("🎁 已购买「" + gf.name + "」，快去营地送给伙伴吧！");
+        render();
+      });
+    });
+
+    // -------- Galgame 营地交互 --------
+    document.querySelectorAll(".js-gal-comp").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        ui.galCompId = btn.getAttribute("data-cid");
+        ui.galChapterId = null;
+        ui.galStepIdx = 0;
+        ui.galStepPicked = null;
+        ui.galLastGiftReply = null;
+        render();
+      });
+    });
+
+    var setPartnerBtn = document.getElementById("btn-gal-set-partner");
+    if (setPartnerBtn) {
+      setPartnerBtn.addEventListener("click", function () {
+        var comp = getCompanionById(ui.galCompId);
+        state.rpg.activeCompanion = comp.id;
+        saveState();
+        showToast("💖 已将「" + comp.shortName + "」设为战斗出战援护伙伴！");
+        render();
+      });
+    }
+
+    document.querySelectorAll(".js-gal-start-ch").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        ui.galChapterId = btn.getAttribute("data-chid");
+        ui.galStepIdx = 0;
+        ui.galStepPicked = null;
+        ui.galLastGiftReply = null;
+        render();
+      });
+    });
+
+    var exitChBtn = document.getElementById("btn-gal-exit-ch");
+    if (exitChBtn) {
+      exitChBtn.addEventListener("click", function () {
+        ui.galChapterId = null;
+        ui.galStepIdx = 0;
+        ui.galStepPicked = null;
+        render();
+      });
+    }
+
+    var cnBtn = document.getElementById("btn-gal-cn");
+    if (cnBtn) {
+      cnBtn.addEventListener("click", function () {
+        ui.galShowCn = !ui.galShowCn;
+        render();
+      });
+    }
+
+    document.querySelectorAll(".js-gal-choice").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        if (ui.galStepPicked !== null) return;
+        var ci = Number(btn.getAttribute("data-ci"));
+        var comp = getCompanionById(ui.galCompId);
+        var ch = comp.chapters.find(function (x) { return x.id === ui.galChapterId; });
+        if (!ch) return;
+        var step = ch.steps[ui.galStepIdx];
+        var chosen = step.choices[ci];
+        ui.galStepPicked = ci;
+
+        // 每步剧情首次选择才增加好感度与 XP（严格防重复刷分！）
+        var choiceKey = ch.id + "-s" + ui.galStepIdx;
+        if (state.rpg.galDoneChoices[choiceKey] === undefined) {
+          state.rpg.galDoneChoices[choiceKey] = ci;
+          state.rpg.affection[comp.id] = (state.rpg.affection[comp.id] || 0) + chosen.aff;
+          awardXpOnce("gal-" + choiceKey, chosen.best ? 10 : 5, "💖 " + comp.shortName + " 好感度 +" + chosen.aff + "！");
+        } else {
+          saveState();
+        }
+        speakJa(chosen.replyJp, state.ttsRate);
+        render();
+      });
+    });
+
+    var galNextBtn = document.getElementById("btn-gal-next");
+    if (galNextBtn) {
+      galNextBtn.addEventListener("click", function () {
+        var comp = getCompanionById(ui.galCompId);
+        var ch = comp.chapters.find(function (x) { return x.id === ui.galChapterId; });
+        if (ch && ui.galStepIdx < ch.steps.length - 1) {
+          ui.galStepIdx++;
+          ui.galStepPicked = null;
+        } else if (ch) {
+          if (!state.rpg.galClearedChapters[ch.id]) {
+            state.rpg.galClearedChapters[ch.id] = true;
+            state.rpg.gems = (state.rpg.gems || 0) + 35;
+            awardXpOnce("gal-clear-" + ch.id, 20, "✨ 完成「" + ch.title + "」！奖励 +35 💎 & +20 XP");
+          } else {
+            showToast("✨ 已重温「" + ch.title + "」！");
+          }
+          ui.galChapterId = null;
+          ui.galStepIdx = 0;
+          ui.galStepPicked = null;
+        }
+        render();
+      });
+    }
+
+    document.querySelectorAll(".js-gal-give-gift").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var gid = btn.getAttribute("data-gift-id");
+        var gf = getGiftById(gid);
+        var comp = getCompanionById(ui.galCompId);
+        if (!gf || !comp || (state.rpg.gifts[gid] || 0) <= 0) return;
+
+        state.rpg.gifts[gid]--;
+        var isFav = gf.favBy === comp.id || gf.favBy === "both";
+        var affGain = isFav ? Math.round(gf.baseAff * 1.25) : gf.baseAff;
+        state.rpg.affection[comp.id] = (state.rpg.affection[comp.id] || 0) + affGain;
+        saveState();
+
+        var lineJp = isFav ? comp.giftThanksFavJp : comp.giftThanksNormalJp;
+        var lineCn = isFav
+          ? "（特别心动！）竟然送我这么喜欢的「" + gf.name + "」！好感度大幅提升 +" + affGain + "！"
+          : "哇，好开心！谢谢你的「" + gf.name + "」！好感度 +" + affGain + "！";
+        ui.galLastGiftReply = { jp: lineJp, cn: lineCn };
+        showToast("🎁 送出「" + gf.name + "」，" + comp.shortName + " 好感度 +" + affGain + " 💖");
+        speakJa(lineJp, state.ttsRate);
+        render();
+      });
+    });
   }
 
   // ============================================================================
@@ -489,10 +1773,10 @@
             '<h2 class="hero-title">N2 最后 7 天：抓大放小，稳拿 90+ 及格线！</h2>' +
             '<p class="hero-sub">当前策略：跳过生僻冷门坑，优先消灭你的两大高频失分点（<strong>に応じて/につれて</strong>、<strong>助词に/を/で</strong>），稳吃★排序、信息检索与听解即时应答红利。</p>' +
             '<div class="hero-actions">' +
-              '<button class="hero-btn hero-btn-accent js-jump" data-tab="exams" data-target="">📜 做一套 N2 全真套卷</button>' +
-              '<button class="hero-btn hero-btn-gold js-jump" data-tab="games" data-target="match">🎮 60秒趣味消消乐</button>' +
-              '<button class="hero-btn js-jump" data-tab="quiz" data-target="bluebook">📘 蓝宝书语法秒杀</button>' +
-              '<button class="hero-btn js-jump" data-tab="playbook" data-target="hacks">⚡ 考场答题＆蒙题技巧</button>' +
+              '<button class="hero-btn hero-btn-gold js-jump" data-tab="adventure" data-target="map">🗺️ 进入 N2 远征 RPG</button>' +
+              '<button class="hero-btn hero-btn-accent js-jump" data-tab="adventure" data-target="camp">💖 营地修女 Galgame</button>' +
+              '<button class="hero-btn js-jump" data-tab="exams" data-target="">📜 做全真套卷</button>' +
+              '<button class="hero-btn js-jump" data-tab="playbook" data-target="hacks">⚡ 考场蒙题技巧</button>' +
             '</div>' +
           '</div>' +
           '<div class="pass-rules-box">' +
@@ -1597,8 +2881,8 @@
     return (
       '<div class="section-header">' +
         '<div>' +
-          '<h2 class="section-title">⚖️ N2 保过 8 大易混辨析专题卡</h2>' +
-          '<p class="section-desc">专门针对你做题时最容易混淆的语法、助词、自他动词与副词，每张卡配一句话秒分口诀 + 即时自测</p>' +
+          '<h2 class="section-title">⚖️ N2 保过 ' + DATA.CONFUSABLES.length + ' 大易混辨析 &amp; 抖音名师急救专题卡</h2>' +
+          '<p class="section-desc">收录你的高频失分弱项 ＋ 抖音【西瓜日语邓老师】考前急救文法辨析 ＋【卡酷kaku】疑难固定搭配，每张卡配秒分口诀 + 锁定自测</p>' +
         '</div>' +
       '</div>' +
       cardsHtml
@@ -1731,6 +3015,7 @@
   function renderQuiz() {
     var counts = {
       history: DATA.QUIZZES.filter(function (q) { return q.cat === "history"; }).length,
+      cram: DATA.QUIZZES.filter(function (q) { return q.cat === "cram"; }).length,
       grammar: DATA.QUIZZES.filter(function (q) { return q.cat === "grammar"; }).length,
       bluebook: DATA.QUIZZES.filter(function (q) { return q.cat === "bluebook"; }).length,
       star: DATA.QUIZZES.filter(function (q) { return q.cat === "star"; }).length,
@@ -1741,14 +3026,15 @@
     };
 
     var modes = [
-      { id: "history", title: "🔥 历史错题回炉", sub: counts.history + " 题 · 你的真实失分点" },
+      { id: "cram", title: "🔥 西瓜＆卡酷急救文法", sub: counts.cram + " 题 · 辨析＋疑难固定搭配" },
+      { id: "history", title: "🚨 历史错题回炉", sub: counts.history + " 题 · 你的真实失分点" },
       { id: "bluebook", title: "📘 蓝宝书语法秒杀", sub: counts.bluebook + " 题 · 100条核心句型" },
       { id: "grammar", title: "🎯 助词与核心句型", sub: counts.grammar + " 题 · 含助词第2轮" },
       { id: "star", title: "⭐ ★星号排序特训", sub: counts.star + " 题 · 可视化拼句" },
       { id: "vocab", title: "🔤 词汇读音与搭配", sub: counts.vocab + " 题 · 高频易错词" },
       { id: "reading", title: "📄 阅读与信息检索", sub: counts.reading + " 题 · 含白送分检索" },
       { id: "listening", title: "🎧 听力语音实战", sub: counts.listening + " 题 · 真人感日语朗读" },
-      { id: "wrongbook", title: "🚨 错题本二刷", sub: counts.wrongbook + " 题待清零" },
+      { id: "wrongbook", title: "📕 错题本二刷", sub: counts.wrongbook + " 题待清零" },
       { id: "mock20", title: "🎲 随机20题混合考", sub: "全板块综合抢分" }
     ];
 
@@ -2928,8 +4214,8 @@
             (state.wrongIds.length ? '<button class="btn btn-danger btn-sm" id="btn-drill-wrongs">⚔️ 一键二刷错题</button>' : '') +
           '</div>' +
           '<div class="toolbar-group mb-12">' +
-            ['all', 'history', 'bluebook', 'grammar', 'star', 'vocab', 'reading', 'listening'].map(function (f) {
-              var names = { all: "全部", history: "历史错题", bluebook: "蓝宝书语法", grammar: "助词句型", star: "★排序", vocab: "词汇", reading: "阅读", listening: "听力" };
+            ['all', 'cram', 'history', 'bluebook', 'grammar', 'star', 'vocab', 'reading', 'listening'].map(function (f) {
+              var names = { all: "全部", cram: "西瓜&卡酷急救", history: "历史错题", bluebook: "蓝宝书语法", grammar: "助词句型", star: "★排序", vocab: "词汇", reading: "阅读", listening: "听力" };
               return '<button class="pill-filter js-wfilter ' + (ui.wrongFilter === f ? "active" : "") + '" data-wf="' + f + '">' + names[f] + '</button>';
             }).join("") +
           '</div>' +
@@ -3123,7 +4409,7 @@
         reader.onload = function () {
           try {
             var imported = JSON.parse(String(reader.result));
-            state = Object.assign(createDefaultState(), imported);
+            state = ensureRpgState(Object.assign(createDefaultState(), imported));
             saveState();
             showToast("✅ 学习进度与错题本已成功恢复！");
             render();
@@ -3146,7 +4432,13 @@
           ui.examResult = null;
           ui.confAnswered = {};
           ui.phAnswered = {};
-          state = createDefaultState();
+          ui.rpgSubTab = "map";
+          ui.rpgBattle = null;
+          ui.galChapterId = null;
+          ui.galStepIdx = 0;
+          ui.galStepPicked = null;
+          ui.galLastGiftReply = null;
+          state = ensureRpgState(createDefaultState());
           saveState();
           showToast("已重置为初始状态");
           render();
@@ -3171,11 +4463,11 @@
 
     var brand = document.getElementById("brand-home");
     if (brand) {
-      brand.addEventListener("click", function () { switchTab("dashboard"); });
+      brand.addEventListener("click", function () { switchTab("adventure", "map"); });
     }
     var omPill = document.getElementById("omamori-pill");
     if (omPill) {
-      omPill.addEventListener("click", function () { switchTab("games"); });
+      omPill.addEventListener("click", function () { switchTab("adventure", "armory"); });
     }
 
     // 翻卡快捷键支持（Space 翻面、1/2/3 标记、Escape 关闭）

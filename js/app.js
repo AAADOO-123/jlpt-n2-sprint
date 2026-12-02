@@ -7,6 +7,7 @@
 
   var STORAGE_KEY = "jlpt_n2_pass90_sprint_v1";
   var DATA = window.N2_DATA;
+  var SRS = window.N2_SRS;
 
   // 默认持久化状态
   function createDefaultRpgState() {
@@ -40,6 +41,7 @@
       sniperBestStreak: 0,    // 助词神枪手最高连击
       mnemonicDone: {},       // 已记住的脑洞谐音卡
       rpg: createDefaultRpgState(),
+      srs: SRS ? SRS.createDefaultSrsState() : null,
       ttsRate: 0.95,
       selectedDay: 14         // 默认定位 11/29 第14天（距考7天）
     };
@@ -58,6 +60,7 @@
     if (!Array.isArray(st.rpg.ownedGear) || !st.rpg.ownedGear.length) {
       st.rpg.ownedGear = def.ownedGear.slice();
     }
+    if (SRS) SRS.ensureSrsState(st);
     return st;
   }
 
@@ -96,6 +99,14 @@
     galStepPicked: null,
     galShowCn: true,
     galLastGiftReply: null,
+    // 艾宾浩斯遗忘曲线高频复习状态
+    srsDeck: "all",             // 'all' | 'vocab' | 'grammar' | 'urgent'
+    srsIncludeUpcoming: false,
+    srsRevealed: false,
+    srsPinnedKey: null,
+    srsRequeue: [],             // 本轮按「忘了」临时插队复测的卡片 key
+    srsRadarFilter: "all",      // 'all' | 'due' | 'critical' | 'mastered'
+    srsRadarLimit: 24,
     // 词库 & 语法页状态
     studySubTab: "vocab",       // 'vocab' | 'grammar'
     vocabCat: "all",            // 'all' | 'personal' | 'sprint' | 'daily' | 'reading' | 'custom'
@@ -326,6 +337,19 @@
     if (oi) oi.textContent = om.current.icon;
     if (ot) ot.textContent = "Lv." + om.current.level + " " + om.current.title;
     if (ox) ox.textContent = (state.xp || 0) + " XP";
+
+    if (SRS) {
+      var srsAn = SRS.getAnalytics(state);
+      var duePill = document.getElementById("srs-due-pill");
+      var dueTxt = document.getElementById("srs-due-count");
+      var navB = document.getElementById("srs-nav-badge");
+      if (duePill) duePill.classList.toggle("has-due", srsAn.dueCount > 0);
+      if (dueTxt) dueTxt.textContent = srsAn.dueCount > 0 ? (srsAn.dueCount + " 待刷") : "已清零";
+      if (navB) {
+        navB.textContent = String(srsAn.dueCount);
+        navB.style.display = srsAn.dueCount > 0 ? "inline-flex" : "none";
+      }
+    }
   }
 
   function getOmamoriInfo(xp) {
@@ -438,6 +462,9 @@
     if (ui.activeTab === "adventure") {
       main.innerHTML = renderAdventure();
       bindAdventureEvents();
+    } else if (ui.activeTab === "srs") {
+      main.innerHTML = renderSrs();
+      bindSrsEvents();
     } else if (ui.activeTab === "dashboard") {
       main.innerHTML = renderDashboard();
       bindDashboardEvents();
@@ -479,7 +506,26 @@
     return (DATA.RPG_GIFTS || []).find(function (g) { return g.id === id; }) || null;
   }
 
+  var SRS_BOSS_STAGE = {
+    id: "stage-srs",
+    order: 99,
+    icon: "🧠",
+    region: "🧠 艾宾浩斯抗遗忘突击",
+    title: "忘却の幻影ドラゴン討伐戦",
+    subtitle: "专门抽取此刻最濒临遗忘的高频词汇与语法！答对同步推进艾宾浩斯记忆曲线！",
+    bossName: "忘却の幻影ドラゴン",
+    bossSprite: "boss-oblivion",
+    bossHp: 175,
+    bossAtk: 19,
+    rounds: 6,
+    gemReward: 75,
+    firstClearXp: 35,
+    lootGearId: null,
+    lootGiftId: "gift-matcha"
+  };
+
   function getStageById(id) {
+    if (id === "stage-srs") return SRS_BOSS_STAGE;
     return (DATA.RPG_STAGES || []).find(function (s) { return s.id === id; }) || (DATA.RPG_STAGES || [])[0];
   }
 
@@ -692,6 +738,50 @@
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  // 启动「艾宾浩斯遗忘曲线 × RPG」抗遗忘幻影龙 Boss 突击战！
+  function startSrsBossBattle() {
+    if (!SRS) return;
+    var deck = SRS.buildSrsBattleDeck(state);
+    if (!deck.length) {
+      showToast("当前曲线词池为空，请先引入一批高频词！");
+      return;
+    }
+    var hs = getHeroStats();
+    ui.activeTab = "adventure";
+    ui.rpgSubTab = "battle";
+    ui.rpgBattle = {
+      stageId: "stage-srs",
+      isSrsBoss: true,
+      deck: deck,
+      qIdx: 0,
+      heroHp: hs.maxHp,
+      heroMaxHp: hs.maxHp,
+      heroMp: hs.maxMp,
+      heroMaxMp: hs.maxMp,
+      bossHp: SRS_BOSS_STAGE.bossHp,
+      bossMaxHp: SRS_BOSS_STAGE.bossHp,
+      combo: 0,
+      maxCombo: 0,
+      answeredCnt: 0,
+      correctCnt: 0,
+      turnAnswered: false,
+      pickedOpt: null,
+      eliminatedOpts: [],
+      hintRevealed: false,
+      scriptRevealed: false,
+      shieldOn: false,
+      ultOn: false,
+      critBuffOn: false,
+      lastEffect: null,
+      log: "🧠 遭遇「忘却の幻影ドラゴン」！本战专抽你记忆留存率最低的高频 N2 词条，答对自动推进遗忘曲线！",
+      finished: false,
+      won: false,
+      report: null
+    };
+    render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   function finishStageBattle(won) {
     var b = ui.rpgBattle;
     var stage = getStageById(b.stageId);
@@ -841,8 +931,26 @@
 
       var comp = hs.companion;
       var compPortrait = getCompanionPortrait(comp);
+      var srsAn = SRS ? SRS.getAnalytics(state) : null;
+      var srsStripHtml = srsAn
+        ? '<div class="rpg-srs-strip">' +
+            '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
+              '<span class="badge ' + (srsAn.dueCount > 0 ? "badge-danger" : "badge-success") + '">🧠 艾宾浩斯抗遗忘引擎</span>' +
+              '<span style="font-size:13.5px;font-weight:800;color:var(--ink-primary);">' +
+                (srsAn.dueCount > 0
+                  ? '此刻有 <strong style="color:var(--accent-red);">' + srsAn.dueCount + '</strong> 个高频词/语法到达遗忘临界点（平均留存率 ' + srsAn.avgRetention + '%）'
+                  : '🎉 今日到期高频词已全部清空！（当前平均留存率 ' + srsAn.avgRetention + '%）') +
+              '</span>' +
+            '</div>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+              '<button type="button" class="btn btn-sm btn-danger" id="btn-map-srs-boss">🐉 开启抗遗忘 Boss 突击战</button>' +
+              '<button type="button" class="btn btn-sm btn-primary js-jump" data-tab="srs" data-target="">🧠 遗忘曲线翻卡复习 →</button>' +
+            '</div>' +
+          '</div>'
+        : "";
 
       bodyHtml =
+        srsStripHtml +
         '<div class="world-map-frame">' +
           '<img class="world-map-img" src="assets/world-map.jpg" alt="JLPT N2 京都奇幻远征世界地图" />' +
           '<div class="world-map-vignette"></div>' +
@@ -1351,6 +1459,11 @@
       });
     }
 
+    var mapSrsBossBtn = document.getElementById("btn-map-srs-boss");
+    if (mapSrsBossBtn) {
+      mapSrsBossBtn.addEventListener("click", startSrsBossBattle);
+    }
+
     // -------- 战斗阶段事件 --------
     var fleeBtn = document.getElementById("btn-battle-flee");
     if (fleeBtn) {
@@ -1364,7 +1477,8 @@
     var replayBtn = document.getElementById("btn-battle-replay");
     if (replayBtn && ui.rpgBattle) {
       replayBtn.addEventListener("click", function () {
-        startStageBattle(ui.rpgBattle.stageId);
+        if (ui.rpgBattle.isSrsBoss) startSrsBossBattle();
+        else startStageBattle(ui.rpgBattle.stageId);
       });
     }
 
@@ -1489,6 +1603,11 @@
             b.shieldOn = false;
             b.lastEffect = { side: "boss", text: "-" + dmg + (isCrit ? " CRIT!" : ""), cls: "", isHit: true };
             b.log = "⚔️ 言灵命中！「" + stage.bossName + "」受到 " + dmg + " 点伤害" + (isCrit ? "（暴击！）" : "") + "，专注 MP +8！";
+            if (curQ.srsKey && SRS) {
+              var srsResOk = SRS.rateCard(state, curQ.srsKey, "good");
+              b.log += " ｜ 🧠 遗忘曲线升至 Lv." + srsResOk.rec.stage + "（" + srsResOk.plan.label + "复查）";
+              saveState();
+            }
             if (curQ.sourceQuizId) {
               state.quizHistory[curQ.sourceQuizId] = state.quizHistory[curQ.sourceQuizId] || { correct: 0, wrong: 0, lastAt: Date.now() };
               state.quizHistory[curQ.sourceQuizId].correct++;
@@ -1510,6 +1629,11 @@
               b.heroHp = Math.max(0, b.heroHp - enemyDmg);
               b.lastEffect = { side: "hero", text: "-" + enemyDmg + " HP", cls: "enemy-hit", isHit: true };
               b.log = "💥 答错触发「" + stage.bossName + "」反击！受到 " + enemyDmg + " 点伤害！";
+            }
+            if (curQ.srsKey && SRS) {
+              SRS.rateCard(state, curQ.srsKey, "again");
+              b.log += " ｜ 🧠 已重置为 Lv.0，稍后继续高频回炉！";
+              saveState();
             }
             // 若为题库原题，自动加入错题红黑榜
             if (curQ.sourceQuizId && state.wrongIds.indexOf(curQ.sourceQuizId) === -1) {
@@ -1703,6 +1827,442 @@
   }
 
   // ============================================================================
+  // VIEW 0B: 🧠 艾宾浩斯遗忘曲线 · 高频 SRS 抗遗忘复习中心
+  // ============================================================================
+  function getActiveSrsEntry(an) {
+    if (!SRS) return null;
+    if (ui.srsPinnedKey) {
+      var pinned = an.allTracked.find(function (x) { return x.key === ui.srsPinnedKey; });
+      if (pinned) return pinned;
+      ui.srsPinnedKey = null;
+    }
+    var queue = SRS.getFilteredQueue(state, ui.srsDeck, ui.srsIncludeUpcoming);
+    if (queue.length > 0) return queue[0];
+    // 若常规到期队列已空，检查本轮按过「忘了」的临时回炉队列
+    while (ui.srsRequeue.length > 0) {
+      var rk = ui.srsRequeue[0];
+      var found = an.allTracked.find(function (x) { return x.key === rk; });
+      if (found) return found;
+      ui.srsRequeue.shift();
+    }
+    return null;
+  }
+
+  function handleSrsGrade(entry, rating) {
+    if (!SRS || !entry || !ui.srsRevealed) return;
+    var key = entry.key;
+    var res = SRS.rateCard(state, key, rating);
+    var today = SRS.getTodayKey();
+
+    // 从临时插队池移除当前项；若按了「忘了」则排队稍后复测
+    ui.srsRequeue = ui.srsRequeue.filter(function (k) { return k !== key; });
+    if (rating === "again") {
+      ui.srsRequeue.push(key);
+    }
+
+    // 防重复刷分：同一卡片同一天推进到同一阶段只发一次 XP & 宝石
+    var claimKey = "srs-" + key + "-st" + res.rec.stage + "-" + today;
+    var gemMap = { again: 0, hard: 1, good: 3, easy: 5 };
+    var xpMap = { again: 0, hard: 2, good: 4, easy: 6 };
+    if (xpMap[rating] > 0 && !(state.xpClaimed && state.xpClaimed[claimKey])) {
+      state.rpg.gems = (state.rpg.gems || 0) + (gemMap[rating] || 0);
+      awardXpOnce(claimKey, xpMap[rating], (rating === "easy" ? "⚡ 秒杀铭刻！" : rating === "good" ? "✅ 记忆巩固！" : "🟡 已加频巩固！") + " 下次复习：" + res.plan.label + " (+" + xpMap[rating] + " XP, +" + gemMap[rating] + " 💎)");
+    } else if (rating === "again") {
+      saveState();
+      showToast("🔁 已打回 Lv.0 抢救区，" + res.plan.label + "立刻重测！");
+    } else {
+      saveState();
+      showToast("✅ 已更新遗忘曲线，下次复习：" + res.plan.label);
+    }
+
+    // 达成今日抗遗忘目标每日首次大奖
+    if ((res.todayLog.reviewed || 0) >= (state.srs.dailyGoal || 30)) {
+      var goalKey = "srs-dailygoal-" + today;
+      if (!(state.xpClaimed && state.xpClaimed[goalKey])) {
+        state.rpg.gems = (state.rpg.gems || 0) + 25;
+        awardXpOnce(goalKey, 20, "🏆 达成今日艾宾浩斯复习目标！奖励 +20 XP & +25 💎 宝石！");
+      }
+    }
+
+    ui.srsPinnedKey = null;
+    ui.srsRevealed = false;
+    render();
+
+    if (state.srs.autoSpeak) {
+      var nextAn = SRS.getAnalytics(state);
+      var nextEntry = getActiveSrsEntry(nextAn);
+      if (nextEntry && nextEntry.card && nextEntry.card.tts) {
+        speakJa(nextEntry.card.front, state.ttsRate);
+      }
+    }
+  }
+
+  function renderSrs() {
+    if (!SRS) return '<div class="card">遗忘曲线引擎未加载。</div>';
+    SRS.ensureSrsState(state);
+    var an = SRS.getAnalytics(state);
+    var srs = state.srs;
+    var goalPct = Math.min(100, Math.round((an.todayReviewed / Math.max(1, an.dailyGoal)) * 100));
+    var curveSvg = SRS.renderCurveSvg(an);
+
+    // 24h & 多日复习预报柱状图
+    var fItems = [
+      { k: "now", label: "此刻到期", val: an.forecast.now, cls: "urgent" },
+      { k: "h2", label: "2小时内", val: an.forecast.h2, cls: "soon" },
+      { k: "todayRest", label: "今日余下", val: an.forecast.todayRest, cls: "soon" },
+      { k: "tomorrow", label: "明天", val: an.forecast.tomorrow, cls: "" },
+      { k: "later", label: "后天及以后", val: an.forecast.later, cls: "calm" }
+    ];
+    var fMax = Math.max(1, an.forecast.now, an.forecast.h2, an.forecast.todayRest, an.forecast.tomorrow, an.forecast.later);
+    var forecastBarsHtml = fItems.map(function (fi) {
+      var hPct = fi.val > 0 ? Math.max(12, Math.round((fi.val / fMax) * 100)) : 6;
+      return (
+        '<div class="srs-fbar-col">' +
+          '<div class="srs-fbar-val">' + fi.val + '</div>' +
+          '<div class="srs-fbar-fill ' + fi.cls + '" style="height:' + hPct + '%;"></div>' +
+          '<div class="srs-fbar-lbl">' + fi.label + '</div>' +
+        '</div>'
+      );
+    }).join("");
+
+    // 当前复习卡片区
+    var activeEntry = getActiveSrsEntry(an);
+    var deckQueueCount = SRS.getFilteredQueue(state, ui.srsDeck, false).length;
+    var reviewArenaHtml = "";
+
+    if (activeEntry) {
+      var c = activeEntry.card;
+      var rec = activeEntry.rec;
+      var ret = activeEntry.retention;
+      var retCls = ret < 55 ? "low" : ret < 80 ? "mid" : "high";
+      var previews = SRS.previewRatings(rec, srs.mode);
+      var stageCount = an.curve.stages.length;
+      var dotsHtml = "";
+      for (var d = 0; d < stageCount; d++) {
+        var dCls = d < rec.stage ? "lit" : d === rec.stage ? "cur" : "";
+        dotsHtml += '<span class="srs-dot ' + dCls + '" title="Lv.' + d + '"></span>';
+      }
+      var isLongTitle = (c.front || "").length > 14;
+
+      reviewArenaHtml =
+        '<div class="srs-review-card">' +
+          '<div class="srs-card-head">' +
+            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+              '<span class="badge badge-info">' + escapeHtml(c.badge) + '</span>' +
+              '<span class="ret-pill ' + retCls + '">🧠 当前留存率 ' + ret + '%' + (ret < 55 ? ' · 濒临遗忘!' : '') + '</span>' +
+              '<span class="badge badge-neutral">记忆阶位 Lv.' + rec.stage + ' / ' + (stageCount - 1) + '</span>' +
+              '<span class="srs-stage-dots">' + dotsHtml + '</span>' +
+              (rec.lapses > 0 ? '<span class="badge badge-danger">易忘回炉 ×' + rec.lapses + '</span>' : '') +
+            '</div>' +
+            '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+              '<span class="section-desc" style="margin:0;">队列到期：<strong>' + deckQueueCount + '</strong> 项' + (ui.srsRequeue.length ? '（含 <strong>' + ui.srsRequeue.length + '</strong> 项本轮重测）' : '') + '</span>' +
+              '<button type="button" class="tts-btn js-tts" id="btn-srs-tts" data-text="' + escapeHtml(c.tts || c.front) + '">🔊 朗读 (R)</button>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="srs-prompt-stage">' +
+            '<div class="srs-front-word ' + (isLongTitle ? "long-title" : "") + '">' + escapeHtml(c.front) + '</div>' +
+            (!ui.srsRevealed
+              ? '<p class="section-desc mt-12">先在脑海里 2 秒内回忆「读音 / 中文意思 / 助词搭配」，切忌直接偷看！</p>' +
+                '<div style="margin-top:18px;">' +
+                  '<button type="button" class="btn btn-primary" id="btn-srs-reveal" style="font-size:15.5px;padding:12px 30px;">👁️ 显示答案与解析（Space 空格）</button>' +
+                '</div>'
+              : '<div class="srs-answer-panel">' +
+                  (c.sub ? '<div style="font-size:15px;font-weight:800;color:var(--accent-indigo);">' + escapeHtml(c.sub) + '</div>' : '') +
+                  '<div style="font-size:19px;font-weight:900;color:var(--accent-red-dark);">' + escapeHtml(c.meaning) + '</div>' +
+                  (c.extra ? '<div class="vocab-colloc" style="font-size:13.5px;">' + escapeHtml(c.extra) + '</div>' : '') +
+                  (c.example ? '<div class="vocab-example">例：' + escapeHtml(c.example) + (c.cn ? '<span class="cn">' + escapeHtml(c.cn) + '</span>' : '') + '</div>' : '') +
+                  (c.tip ? '<div class="vocab-tip">💡 ' + escapeHtml(c.tip) + '</div>' : '') +
+                '</div>' +
+                '<div style="margin-top:14px;font-size:12.5px;font-weight:800;color:var(--ink-muted);">诚实自评记忆清晰度（快捷键 1 / 2 / 3 / 4），算法自动安排下一次黄金复习节点：</div>' +
+                '<div class="srs-rate-grid">' +
+                  '<button type="button" class="srs-rate-btn again js-srs-rate" data-rating="again">' +
+                    '<span class="srs-rate-title">1 · 😵 忘了重来</span>' +
+                    '<span class="srs-rate-next">打回 Lv.0 · ' + escapeHtml(previews.again.label) + '</span>' +
+                  '</button>' +
+                  '<button type="button" class="srs-rate-btn hard js-srs-rate" data-rating="hard">' +
+                    '<span class="srs-rate-title">2 · 😬 模糊卡壳</span>' +
+                    '<span class="srs-rate-next">加频巩固 · ' + escapeHtml(previews.hard.label) + '</span>' +
+                  '</button>' +
+                  '<button type="button" class="srs-rate-btn good js-srs-rate" data-rating="good">' +
+                    '<span class="srs-rate-title">3 · 😊 记得清晰</span>' +
+                    '<span class="srs-rate-next">升阶 Lv.' + previews.good.nextStage + ' · ' + escapeHtml(previews.good.label) + '</span>' +
+                  '</button>' +
+                  '<button type="button" class="srs-rate-btn easy js-srs-rate" data-rating="easy">' +
+                    '<span class="srs-rate-title">4 · ⚡ 秒杀太简单</span>' +
+                    '<span class="srs-rate-next">跳阶 Lv.' + previews.easy.nextStage + ' · ' + escapeHtml(previews.easy.label) + '</span>' +
+                  '</button>' +
+                '</div>'
+            ) +
+          '</div>' +
+        '</div>';
+    } else {
+      reviewArenaHtml =
+        '<div class="srs-review-card" style="text-align:center;padding:34px 22px;">' +
+          '<span class="badge badge-success" style="font-size:13px;padding:4px 12px;">🎉 当前筛选下的到期高频词已全部清空！</span>' +
+          '<h3 style="margin:12px 0 6px;font-size:21px;color:var(--ink-primary);">太稳了！你的高频记忆曲线目前保持在 ' + an.avgRetention + '% 健康水位</h3>' +
+          '<p class="section-desc" style="max-width:560px;margin:0 auto 16px;">还可以再引入下一批高频红蓝宝书词条扩充抗遗忘池，或者提前抢刷留存率偏低的词，也可以直接打一局「忘却の幻影ドラゴン」Boss 战检验实战！</p>' +
+          '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">' +
+            (an.unenrolledHighFreq > 0 ? '<button type="button" class="btn btn-primary" id="btn-srs-enroll-batch">＋ 引入下一批 15 个 N2 高频词（剩 ' + an.unenrolledHighFreq + ' 高频待入库）</button>' : '') +
+            '<button type="button" class="btn" id="btn-srs-upcoming">' + (ui.srsIncludeUpcoming ? "✓ 已开启提前预习模式" : "⚡ 提前抢刷最低留存词") + '</button>' +
+            '<button type="button" class="btn btn-danger" id="btn-srs-boss-empty">🐉 开启抗遗忘 Boss 突击战</button>' +
+          '</div>' +
+        '</div>';
+    }
+
+    // 记忆留存热力雷达清单（按留存率从低到高排序）
+    var radarItems = an.allTracked.filter(function (x) {
+      if (ui.srsRadarFilter === "due") return x.isDue;
+      if (ui.srsRadarFilter === "critical") return x.retention < 55 || (x.rec.lapses || 0) > 0;
+      if (ui.srsRadarFilter === "mastered") return x.rec.stage >= an.curve.stages.length - 2;
+      return true;
+    });
+
+    var radarRowsHtml = radarItems.slice(0, ui.srsRadarLimit).map(function (item) {
+      var rCls = item.retention < 55 ? "low" : item.retention < 80 ? "mid" : "high";
+      var dueStr = item.isDue ? '<span class="badge badge-danger">此刻到期</span>' : '<span class="badge badge-neutral">' + escapeHtml(SRS.formatIntervalMs(item.dueInMs)) + '</span>';
+      return (
+        '<tr>' +
+          '<td>' + escapeHtml(item.card.front) + (item.card.sub && item.card.kind === "vocab" ? '<div style="font-size:11.5px;color:var(--accent-indigo);font-weight:600;">' + escapeHtml(item.card.sub) + '</div>' : '') + '</td>' +
+          '<td><span class="badge badge-neutral">' + escapeHtml(item.card.badge) + '</span></td>' +
+          '<td>Lv.' + item.rec.stage + ' · ' + escapeHtml(item.stageMeta.tag) + '</td>' +
+          '<td><span class="ret-pill ' + rCls + '">' + item.retention + '%</span></td>' +
+          '<td>' + dueStr + '</td>' +
+          '<td><button type="button" class="btn btn-sm js-srs-pin" data-key="' + escapeHtml(item.key) + '">⚡ 立即抽查</button></td>' +
+        '</tr>'
+      );
+    }).join("");
+
+    return (
+      '<section class="srs-banner">' +
+        '<div>' +
+          '<div class="badge badge-warn" style="margin-bottom:6px;">🧠 艾宾浩斯遗忘曲线 · 高频抗遗忘引擎（Anki SM-2 × 考前优化）</div>' +
+          '<h2 style="margin:2px 0 6px;font-size:22px;font-weight:900;">在记忆掉到 55% 之前精准拦截，把高频 N2 词焊死进长期记忆！</h2>' +
+          '<p style="margin:0;font-size:13.2px;opacity:.9;max-width:720px;">' + escapeHtml(an.curve.desc) + '（在红蓝双书标🔴红牌/🟡模糊，或在 RPG 打遗忘龙答错都会自动入队！）</p>' +
+        '</div>' +
+        '<div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end;">' +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+            '<button type="button" class="hero-btn ' + (srs.mode === "crunch" ? "hero-btn-gold" : "") + ' js-srs-mode" data-mode="crunch">⚡ 考前冲刺曲线 (2分~3天)</button>' +
+            '<button type="button" class="hero-btn ' + (srs.mode === "standard" ? "hero-btn-gold" : "") + ' js-srs-mode" data-mode="standard">📅 标准艾宾浩斯 (5分~15天)</button>' +
+          '</div>' +
+          '<button type="button" class="hero-btn hero-btn-accent" id="btn-srs-boss-top">🐉 用到期高频词打一局「忘却の幻影ドラゴン」Boss 战 →</button>' +
+        '</div>' +
+      '</section>' +
+
+      '<div class="grid-4 mt-16">' +
+        '<div class="stat-card">' +
+          '<div class="stat-label">⏰ 此刻到期必刷</div>' +
+          '<div class="stat-value" style="color:' + (an.dueCount > 0 ? "var(--accent-red)" : "var(--accent-green)") + ';">' + an.dueCount + ' <small style="font-size:13px;color:var(--ink-muted)">/ ' + an.trackedCount + ' 已纳管</small></div>' +
+          '<div class="section-desc">濒临遗忘红灯 (&lt;55%)：' + an.criticalCount + ' 项</div>' +
+        '</div>' +
+        '<div class="stat-card">' +
+          '<div class="stat-label">🔥 今日高频复习目标</div>' +
+          '<div class="stat-value">' + an.todayReviewed + ' <small style="font-size:13px;color:var(--ink-muted)">/ ' + an.dailyGoal + ' 张</small></div>' +
+          '<div class="progress-track"><div class="progress-fill" style="width:' + goalPct + '%;"></div></div>' +
+          '<div class="section-desc">达标每日奖 +20 XP &amp; +25 💎（连刷 ' + an.streakDays + ' 天）</div>' +
+        '</div>' +
+        '<div class="stat-card">' +
+          '<div class="stat-label">📈 平均记忆留存率</div>' +
+          '<div class="stat-value" style="color:' + (an.avgRetention >= 75 ? "var(--accent-green)" : an.avgRetention >= 55 ? "var(--accent-amber)" : "var(--accent-red)") + ';">' + an.avgRetention + '%</div>' +
+          '<div class="progress-track"><div class="progress-fill indigo" style="width:' + an.avgRetention + '%;"></div></div>' +
+          '<div class="section-desc">稳固/铭刻高阶项：' + an.masteredCount + ' 项</div>' +
+        '</div>' +
+        '<div class="stat-card">' +
+          '<div class="stat-label">📚 高频词库拓展池</div>' +
+          '<div class="stat-value">' + an.trackedCount + ' <small style="font-size:13px;color:var(--ink-muted)">/ ' + an.totalCatalog + '</small></div>' +
+          '<div style="margin-top:6px;"><button type="button" class="btn btn-sm btn-primary" id="btn-srs-add-15">＋ 引入下 15 个高频新词</button></div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="toolbar mt-16">' +
+        '<div class="toolbar-group">' +
+          '<span style="font-size:13px;font-weight:800;color:var(--ink-primary);">复习队列：</span>' +
+          [
+            { k: "all", label: "🔥 全部高频到期" },
+            { k: "vocab", label: "📕 仅高频词汇" },
+            { k: "grammar", label: "📘 仅语法与辨析" },
+            { k: "urgent", label: "🚨 仅红灯/易忘项" }
+          ].map(function (dk) {
+            return '<button type="button" class="pill-filter js-srs-deck ' + (ui.srsDeck === dk.k ? "active" : "") + '" data-deck="' + dk.k + '">' + dk.label + '</button>';
+          }).join("") +
+        '</div>' +
+        '<div class="toolbar-group">' +
+          '<label style="font-size:12.5px;font-weight:700;color:var(--ink-muted);display:inline-flex;align-items:center;gap:5px;">日目标' +
+            '<select id="sel-srs-goal" class="search-input" style="min-width:78px;padding:4px 8px;">' +
+              [20, 30, 50, 80].map(function (g) { return '<option value="' + g + '"' + (an.dailyGoal === g ? " selected" : "") + '>' + g + ' 张</option>'; }).join("") +
+            '</select>' +
+          '</label>' +
+          '<button type="button" class="toggle-chip ' + (srs.autoSpeak ? "active" : "") + '" id="btn-srs-autospeak">' + (srs.autoSpeak ? "🔊 自动朗读：开" : "🔇 自动朗读：关") + '</button>' +
+          '<button type="button" class="toggle-chip ' + (ui.srsIncludeUpcoming ? "active" : "") + '" id="btn-srs-toggle-up">' + (ui.srsIncludeUpcoming ? "✓ 允许提前抢刷" : "仅刷已到期") + '</button>' +
+        '</div>' +
+      '</div>' +
+
+      reviewArenaHtml +
+
+      '<div class="srs-analytics-grid">' +
+        '<div class="card">' +
+          '<div class="section-header" style="margin-bottom:6px;">' +
+            '<div><h3 style="margin:0;font-size:16px;color:var(--ink-primary);">📉 你的实时艾宾浩斯抗遗忘曲线（' + escapeHtml(an.curve.shortName) + '）</h3><p class="section-desc">在记忆跌破 55% 黄金临界线前精准点亮节点，圆点数字为当前停驻在该记忆阶位的高频条目数</p></div>' +
+          '</div>' +
+          curveSvg +
+        '</div>' +
+        '<div class="card">' +
+          '<div class="section-header" style="margin-bottom:6px;">' +
+            '<div><h3 style="margin:0;font-size:16px;color:var(--ink-primary);">🗓️ 未来复习负荷预报</h3><p class="section-desc">帮你提前看清今天剩余与明后天将到期的高频词量</p></div>' +
+          '</div>' +
+          '<div class="srs-forecast-bars">' + forecastBarsHtml + '</div>' +
+          '<div class="trap-box" style="margin-bottom:0;">💡 高频使用黄金节奏：早上通勤清「此刻到期」→ 午休 5 分钟清「2小时内」回炉词 → 睡前打 1 局「忘却の幻影ドラゴン」Boss 战锁死当日记忆！</div>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="card mt-16">' +
+        '<div class="section-header" style="margin-bottom:10px;">' +
+          '<div>' +
+            '<h3 style="margin:0;font-size:16.5px;color:var(--ink-primary);">🎯 高频记忆留存热力清单（共 ' + radarItems.length + ' 项 · 按最易遗忘优先排序）</h3>' +
+            '<p class="section-desc">随时查看每一条高频词/语法的实时记忆留存率与下次到期时间，点「⚡ 立即抽查」即可插队复习</p>' +
+          '</div>' +
+          '<div class="toolbar-group">' +
+            [
+              { k: "all", label: "全部 (" + an.trackedCount + ")" },
+              { k: "due", label: "⏰ 仅到期 (" + an.dueCount + ")" },
+              { k: "critical", label: "🔴 濒临遗忘 (" + an.criticalCount + ")" },
+              { k: "mastered", label: "🟢 已稳固 (" + an.masteredCount + ")" }
+            ].map(function (rf) {
+              return '<button type="button" class="pill-filter js-srs-rfilter ' + (ui.srsRadarFilter === rf.k ? "active" : "") + '" data-rf="' + rf.k + '">' + rf.label + '</button>';
+            }).join("") +
+          '</div>' +
+        '</div>' +
+        (radarItems.length
+          ? '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>高频词 / 语法 / 辨析</th><th>来源分类</th><th>遗忘曲线阶位</th><th>瞬时留存率</th><th>下次复习节点</th><th>操作</th></tr></thead><tbody>' + radarRowsHtml + '</tbody></table></div>' +
+            (radarItems.length > ui.srsRadarLimit ? '<div style="text-align:center;margin-top:10px;"><button type="button" class="btn btn-sm" id="btn-srs-more">展开更多（剩余 ' + (radarItems.length - ui.srsRadarLimit) + ' 项）</button></div>' : '')
+          : '<p class="section-desc" style="text-align:center;">当前筛选下暂无条目。</p>') +
+      '</div>'
+    );
+  }
+
+  function bindSrsEvents() {
+    if (!SRS) return;
+    var an = SRS.getAnalytics(state);
+    var activeEntry = getActiveSrsEntry(an);
+
+    document.querySelectorAll(".js-srs-mode").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.srs.mode = btn.getAttribute("data-mode");
+        saveState();
+        showToast("已切换为「" + SRS.CURVES[state.srs.mode].shortName + "」！");
+        render();
+      });
+    });
+
+    var bossTop = document.getElementById("btn-srs-boss-top");
+    var bossEmpty = document.getElementById("btn-srs-boss-empty");
+    if (bossTop) bossTop.addEventListener("click", startSrsBossBattle);
+    if (bossEmpty) bossEmpty.addEventListener("click", startSrsBossBattle);
+
+    function onAddBatch() {
+      var added = SRS.enrollNextHighFreqBatch(state, 15, ui.srsDeck);
+      if (added > 0) {
+        saveState();
+        ui.srsRevealed = false;
+        showToast("📚 已按高频优先级新引入 " + added + " 个 N2 词条进入遗忘曲线！");
+        render();
+      } else {
+        showToast("🎉 当前分类下所有高频词条都已加入遗忘曲线啦！");
+      }
+    }
+    var add15 = document.getElementById("btn-srs-add-15");
+    var addEmpty = document.getElementById("btn-srs-enroll-batch");
+    if (add15) add15.addEventListener("click", onAddBatch);
+    if (addEmpty) addEmpty.addEventListener("click", onAddBatch);
+
+    document.querySelectorAll(".js-srs-deck").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        ui.srsDeck = btn.getAttribute("data-deck");
+        ui.srsPinnedKey = null;
+        ui.srsRevealed = false;
+        render();
+      });
+    });
+
+    var goalSel = document.getElementById("sel-srs-goal");
+    if (goalSel) {
+      goalSel.addEventListener("change", function () {
+        state.srs.dailyGoal = Number(goalSel.value) || 30;
+        saveState();
+        render();
+      });
+    }
+
+    var autoBtn = document.getElementById("btn-srs-autospeak");
+    if (autoBtn) {
+      autoBtn.addEventListener("click", function () {
+        state.srs.autoSpeak = !state.srs.autoSpeak;
+        saveState();
+        render();
+      });
+    }
+
+    var upBtn = document.getElementById("btn-srs-toggle-up");
+    var upEmpty = document.getElementById("btn-srs-upcoming");
+    function toggleUp() {
+      ui.srsIncludeUpcoming = !ui.srsIncludeUpcoming;
+      ui.srsRevealed = false;
+      render();
+    }
+    if (upBtn) upBtn.addEventListener("click", toggleUp);
+    if (upEmpty) upEmpty.addEventListener("click", toggleUp);
+
+    var revBtn = document.getElementById("btn-srs-reveal");
+    if (revBtn) {
+      revBtn.addEventListener("click", function () {
+        ui.srsRevealed = true;
+        if (state.srs.autoSpeak && activeEntry && activeEntry.card) {
+          speakJa(activeEntry.card.tts || activeEntry.card.front, state.ttsRate);
+        }
+        render();
+      });
+    }
+
+    document.querySelectorAll(".js-srs-rate").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        if (!activeEntry) return;
+        handleSrsGrade(activeEntry, btn.getAttribute("data-rating"));
+      });
+    });
+
+    document.querySelectorAll(".js-srs-rfilter").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        ui.srsRadarFilter = btn.getAttribute("data-rf");
+        ui.srsRadarLimit = 24;
+        render();
+      });
+    });
+
+    var moreBtn = document.getElementById("btn-srs-more");
+    if (moreBtn) {
+      moreBtn.addEventListener("click", function () {
+        ui.srsRadarLimit += 30;
+        render();
+      });
+    }
+
+    document.querySelectorAll(".js-srs-pin").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        ui.srsPinnedKey = btn.getAttribute("data-key");
+        ui.srsRevealed = false;
+        render();
+        window.scrollTo({ top: 180, behavior: "smooth" });
+      });
+    });
+
+    document.querySelectorAll(".js-tts").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        speakJa(btn.getAttribute("data-text"), state.ttsRate);
+      });
+    });
+  }
+
+  // ============================================================================
   // VIEW 1: 7天抢分总控台 & 个人诊断画像
   // ============================================================================
   function renderDashboard() {
@@ -1773,8 +2333,8 @@
             '<h2 class="hero-title">N2 最后 7 天：抓大放小，稳拿 90+ 及格线！</h2>' +
             '<p class="hero-sub">当前策略：跳过生僻冷门坑，优先消灭你的两大高频失分点（<strong>に応じて/につれて</strong>、<strong>助词に/を/で</strong>），稳吃★排序、信息检索与听解即时应答红利。</p>' +
             '<div class="hero-actions">' +
-              '<button class="hero-btn hero-btn-gold js-jump" data-tab="adventure" data-target="map">🗺️ 进入 N2 远征 RPG</button>' +
-              '<button class="hero-btn hero-btn-accent js-jump" data-tab="adventure" data-target="camp">💖 营地修女 Galgame</button>' +
+              '<button class="hero-btn hero-btn-gold js-jump" data-tab="srs" data-target="">🧠 艾宾浩斯遗忘曲线复习</button>' +
+              '<button class="hero-btn hero-btn-accent js-jump" data-tab="adventure" data-target="map">🗺️ N2 远征 RPG</button>' +
               '<button class="hero-btn js-jump" data-tab="exams" data-target="">📜 做全真套卷</button>' +
               '<button class="hero-btn js-jump" data-tab="playbook" data-target="hacks">⚡ 考场蒙题技巧</button>' +
             '</div>' +
@@ -2181,6 +2741,9 @@
           saveState();
         } else {
           map[id] = val;
+          if (SRS && (val === "red" || val === "shaky")) {
+            SRS.enrollItem(state, (kind === "vocab" ? "v:" : "g:") + id, val === "red");
+          }
           if (val === "mastered") awardXpOnce("master-" + kind + "-" + id, 3);
           else saveState();
         }
@@ -2289,6 +2852,9 @@
         var val = b.getAttribute("data-val");
         var map = isVocab ? state.vocabStatus : state.grammarStatus;
         map[item.id] = val;
+        if (SRS && (val === "red" || val === "shaky")) {
+          SRS.enrollItem(state, (isVocab ? "v:" : "g:") + item.id, val === "red");
+        }
         if (val === "mastered") awardXpOnce("master-" + (isVocab ? "vocab" : "grammar") + "-" + item.id, 3);
         else saveState();
         if (ui.flashcards.index < ui.flashcards.list.length - 1) {
@@ -4438,6 +5004,12 @@
           ui.galStepIdx = 0;
           ui.galStepPicked = null;
           ui.galLastGiftReply = null;
+          ui.srsDeck = "all";
+          ui.srsIncludeUpcoming = false;
+          ui.srsRevealed = false;
+          ui.srsPinnedKey = null;
+          ui.srsRequeue = [];
+          ui.srsRadarFilter = "all";
           state = ensureRpgState(createDefaultState());
           saveState();
           showToast("已重置为初始状态");
@@ -4469,9 +5041,36 @@
     if (omPill) {
       omPill.addEventListener("click", function () { switchTab("adventure", "armory"); });
     }
+    var srsPill = document.getElementById("srs-due-pill");
+    if (srsPill) {
+      srsPill.addEventListener("click", function () { switchTab("srs"); });
+    }
 
-    // 翻卡快捷键支持（Space 翻面、1/2/3 标记、Escape 关闭）
+    // 翻卡快捷键 & 艾宾浩斯遗忘曲线快捷键支持（Space 翻面、1/2/3/4 评分、R 朗读、Escape 关闭）
     document.addEventListener("keydown", function (e) {
+      var tag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      if (ui.activeTab === "srs" && !ui.flashcards.open && SRS) {
+        var srsAn = SRS.getAnalytics(state);
+        var entry = getActiveSrsEntry(srsAn);
+        if (!entry) return;
+        if (e.code === "Space") {
+          e.preventDefault();
+          if (!ui.srsRevealed) {
+            ui.srsRevealed = true;
+            if (state.srs.autoSpeak && entry.card) speakJa(entry.card.tts || entry.card.front, state.ttsRate);
+            render();
+          }
+        } else if (e.key === "r" || e.key === "R") {
+          speakJa(entry.card.tts || entry.card.front, state.ttsRate);
+        } else if (ui.srsRevealed && (e.key === "1" || e.key === "2" || e.key === "3" || e.key === "4")) {
+          var rMap = { "1": "again", "2": "hard", "3": "good", "4": "easy" };
+          handleSrsGrade(entry, rMap[e.key]);
+        }
+        return;
+      }
+
       if (!ui.flashcards.open) return;
       if (e.key === "Escape") {
         closeFlashcardModal();

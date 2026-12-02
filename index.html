@@ -24,7 +24,11 @@
         </div>
 
         <div class="topbar-meta">
-          <div class="omamori-pill" id="omamori-pill" role="button" tabindex="0" title="点击进入趣味闯关记忆馆赚 XP 升级御守">
+          <div class="srs-due-pill" id="srs-due-pill" role="button" tabindex="0" title="点击进入艾宾浩斯遗忘曲线高频抗遗忘复习">
+            <span>🧠 遗忘曲线</span>
+            <strong id="srs-due-count">0 待刷</strong>
+          </div>
+          <div class="omamori-pill" id="omamori-pill" role="button" tabindex="0" title="点击进入装备库或趣味记忆馆查看御守段位">
             <span id="omamori-icon">🌱</span>
             <span id="omamori-title">N3 起步御守</span>
             <strong id="omamori-xp">0 XP</strong>
@@ -44,14 +48,15 @@
       <nav class="main-nav" aria-label="主导航">
         <div class="main-nav-inner" id="main-nav">
           <button class="nav-btn active" data-tab="adventure">🗺️ N2 远征 RPG</button>
-          <button class="nav-btn" data-tab="dashboard">🎯 打卡总控台</button>
+          <button class="nav-btn" data-tab="srs">🧠 遗忘曲线 <span class="nav-badge srs-badge" id="srs-nav-badge">0</span></button>
+          <button class="nav-btn" data-tab="dashboard">🎯 打卡总控</button>
           <button class="nav-btn" data-tab="study">📖 红蓝双书</button>
           <button class="nav-btn" data-tab="confusables">⚖️ 易混辨析</button>
           <button class="nav-btn" data-tab="quiz">⚔️ 专项刷题</button>
           <button class="nav-btn" data-tab="exams">📜 全真套卷</button>
           <button class="nav-btn" data-tab="playbook">🧭 锦囊技巧</button>
           <button class="nav-btn" data-tab="games">🎮 趣味小游戏</button>
-          <button class="nav-btn" data-tab="custom">📝 错题 &amp; 导入 <span class="nav-badge" id="wrong-badge">0</span></button>
+          <button class="nav-btn" data-tab="custom">📝 错题导入 <span class="nav-badge" id="wrong-badge">0</span></button>
         </div>
       </nav>
     </header>
@@ -85,6 +90,7 @@
   <script src="js/data-exams.js"></script>
   <script src="js/data-games.js"></script>
   <script src="js/data-rpg.js"></script>
+  <script src="js/srs-engine.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
